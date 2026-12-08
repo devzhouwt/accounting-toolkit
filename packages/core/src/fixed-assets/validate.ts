@@ -1,0 +1,91 @@
+import { isYMD } from './dates';
+import { UNCATEGORIZED, type AssetInput, type FieldError } from './types';
+
+type RawInput = Record<string, unknown>;
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export type AssetValidation =
+  | { ok: true; value: AssetInput }
+  | { ok: false; errors: FieldError[] };
+
+export function validateAssetInput(raw: RawInput): AssetValidation {
+  const errors: FieldError[] = [];
+
+  const name = asString(raw.name);
+  if (!name) errors.push({ code: 'INVALID_NAME', message: '固定资产名称必填' });
+
+  const assetType = asString(raw.assetType);
+  if (!assetType) {
+    errors.push({ code: 'ASSET_TYPE_REQUIRED', message: '请选择资产类型' });
+  }
+
+  const lifeYears = Number(raw.lifeYears);
+  if (!Number.isInteger(lifeYears) || lifeYears < 1 || lifeYears > 50) {
+    errors.push({ code: 'INVALID_LIFE_YEARS', message: '折旧年限须为 1–50 的整数' });
+  }
+
+  const salvageRate = Number(raw.salvageRate);
+  if (!Number.isFinite(salvageRate) || salvageRate < 0 || salvageRate >= 1) {
+    errors.push({ code: 'INVALID_SALVAGE_RATE', message: '残值率须在 0%–99.99% 之间' });
+  }
+
+  const price = Number(raw.price);
+  if (!Number.isFinite(price) || price <= 0) {
+    errors.push({ code: 'INVALID_PRICE', message: '原价须大于 0' });
+  }
+
+  const purchaseDate = asString(raw.purchaseDate);
+  if (!isYMD(purchaseDate)) {
+    errors.push({ code: 'INVALID_PURCHASE_DATE', message: '购买日期格式应为 YYYY-MM-DD' });
+  }
+
+  const remark = typeof raw.remark === 'string' ? raw.remark.trim() : '';
+  if (remark.length > 200) {
+    errors.push({ code: 'INVALID_REMARK', message: '备注不能超过 200 字' });
+  }
+
+  if (errors.length > 0) return { ok: false, errors };
+
+  return {
+    ok: true,
+    value: {
+      name,
+      assetType,
+      lifeYears,
+      salvageRate,
+      price: Math.round(price * 100) / 100,
+      purchaseDate,
+      remark,
+    },
+  };
+}
+
+export type TypeValidation =
+  | { ok: true; value: string }
+  | { ok: false; errors: FieldError[] };
+
+export function validateTypeName(raw: unknown): TypeValidation {
+  const name = asString(raw);
+  if (!name || name.length > 20) {
+    return {
+      ok: false,
+      errors: [{ code: 'ASSET_TYPE_INVALID', message: '类型名称须为 1–20 个字' }],
+    };
+  }
+  if (/[\u0000-\u001f\u007f]/.test(name)) {
+    return {
+      ok: false,
+      errors: [{ code: 'ASSET_TYPE_INVALID', message: '类型名称不能包含换行或控制字符' }],
+    };
+  }
+  if (name === UNCATEGORIZED) {
+    return {
+      ok: false,
+      errors: [{ code: 'ASSET_TYPE_RESERVED', message: '“未分类”为系统保留类型' }],
+    };
+  }
+  return { ok: true, value: name };
+}

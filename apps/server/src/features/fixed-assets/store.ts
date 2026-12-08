@@ -1,0 +1,275 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import {
+  SEED_ASSET_TYPES,
+  defaultAsOf,
+  isFullyDepreciated,
+  pad2,
+  todayYMD,
+  typeKey,
+  type AssetInput,
+  type AssetRecord,
+} from '@kbc/core';
+import {
+  TYPES_FILE,
+  TABLES_DIR,
+  tableBackupDir,
+  tableFile,
+  exists,
+  fileStamp,
+  nowIso,
+  atomicWrite,
+} from '../../data-paths';
+import { ApiError, notFound } from '../../errors';
+import {
+  loadIndex,
+  loadTypesFile,
+  saveIndex,
+  saveTypesFile,
+  type TableMeta,
+} from './model';
+import { buildWorkbookBuffer } from '@kbc/core/workbook';
+import { readAssetsFromFile } from './workbook';
+
+const BACKUP_KEEP = 20;
+
+export function newTableId(existing: TableMeta[]): string {
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const id = `t_${stamp}_${randomBytes(3).toString('hex')}`;
+    if (!existing.some((t) => t.id === id)) return id;
+  }
+  throw new ApiError(500, 'ID_GENERATION_FAILED', '无法生成表格 ID');
+}
+
+export async function listTables(): Promise<TableMeta[]> {
+  const index = await loadIndex();
+  return [...index.tables].sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+}
+
+export async function getTable(id: string): Promise<TableMeta> {
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw notFound('表格不存在');
+  const index = await loadIndex();
+  const table = index.tables.find((t) => t.id === id);
+  if (!table) throw notFound('表格不存在');
+  return table;
+}
+
+async function requireTableFile(id: string): Promise<string> {
+  const file = tableFile(id);
+  if (!(await exists(file))) {
+    throw new ApiError(500, 'FILE_CORRUPT', '表格文件缺失，请从备份恢复');
+  }
+  return file;
+}
+
+export async function readAssets(id: string): Promise<AssetRecord[]> {
+  const file = await requireTableFile(id);
+  return readAssetsFromFile(file);
+}
+
+export async function backupTableFile(id: string): Promise<void> {
+  const file = tableFile(id);
+  if (!(await exists(file))) return;
+  const dir = tableBackupDir(id);
+  await fs.mkdir(dir, { recursive: true });
+  const dest = path.join(dir, `${fileStamp()}.xlsx`);
+  await fs.copyFile(file, dest);
+  const entries = (await fs.readdir(dir)).filter((f) => f.endsWith('.xlsx')).sort();
+  const overflow = entries.length - BACKUP_KEEP;
+  for (let i = 0; i < overflow; i += 1) {
+    await fs.unlink(path.join(dir, entries[i]));
+  }
+}
+
+async function updateTableInIndex(
+  id: string,
+  patch: (table: TableMeta) => TableMeta,
+): Promise<TableMeta> {
+  const index = await loadIndex();
+  const idx = index.tables.findIndex((t) => t.id === id);
+  if (idx < 0) throw notFound('表格不存在');
+  index.tables[idx] = patch(index.tables[idx]);
+  await saveIndex(index);
+  return index.tables[idx];
+}
+
+export async function writeAssets(
+  table: TableMeta,
+  assets: AssetInput[],
+  asOf: string,
+): Promise<TableMeta> {
+  await backupTableFile(table.id);
+  const normalized: AssetRecord[] = assets.map((a, i) => ({ ...a, serial: i + 1 }));
+  const buffer = await buildWorkbookBuffer({ name: table.name, year: table.year }, normalized, asOf);
+  await atomicWrite(tableFile(table.id), buffer);
+  return updateTableInIndex(table.id, (t) => ({ ...t, updatedAt: nowIso() }));
+}
+
+export async function ensureTypeFile(): Promise<void> {
+  if (await exists(TYPES_FILE)) return;
+  const now = nowIso();
+  const names: string[] = [...SEED_ASSET_TYPES];
+  const index = await loadIndex();
+  for (const table of index.tables) {
+    try {
+      const assets = await readAssets(table.id);
+      for (const asset of assets) {
+        if (asset.assetType) names.push(asset.assetType);
+      }
+    } catch (err) {
+      console.warn(`[fixed-assets] 跳过无法解析的表格 ${table.id}:`, (err as Error).message);
+    }
+  }
+  const unique: string[] = [];
+  for (const name of names) {
+    if (!unique.some((n) => typeKey(n) === typeKey(name))) unique.push(name);
+  }
+  await saveTypesFile({
+    version: 1,
+    types: unique.map((name) => ({ name, createdAt: now })),
+  });
+}
+
+export async function getTypeLibrary(): Promise<string[]> {
+  await ensureTypeFile();
+  const file = await loadTypesFile();
+  return file.types.map((t) => t.name);
+}
+
+export async function usedTypesAcrossTables(): Promise<string[]> {
+  const index = await loadIndex();
+  const names: string[] = [];
+  for (const table of index.tables) {
+    try {
+      const assets = await readAssets(table.id);
+      for (const asset of assets) {
+        if (asset.assetType) names.push(asset.assetType);
+      }
+    } catch (err) {
+      console.warn(`[fixed-assets] 跳过无法解析的表格 ${table.id}:`, (err as Error).message);
+    }
+  }
+  return names;
+}
+
+export async function hasUncategorizedAssets(): Promise<boolean> {
+  const index = await loadIndex();
+  for (const table of index.tables) {
+    try {
+      const assets = await readAssets(table.id);
+      if (assets.some((asset) => !asset.assetType.trim())) return true;
+    } catch (err) {
+      console.warn(`[fixed-assets] 跳过无法解析的表格 ${table.id}:`, (err as Error).message);
+    }
+  }
+  return false;
+}
+
+export function unionTypeNames(library: string[], used: string[]): string[] {
+  const result: string[] = [];
+  for (const name of [...library, ...used]) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    if (!result.some((n) => typeKey(n) === typeKey(trimmed))) result.push(trimmed);
+  }
+  return result;
+}
+
+export async function typeExists(name: string): Promise<boolean> {
+  const library = await getTypeLibrary();
+  const used = await usedTypesAcrossTables();
+  return [...library, ...used].some((t) => typeKey(t) === typeKey(name));
+}
+
+export async function ensureTypeInLibrary(name: string): Promise<void> {
+  const file = await loadTypesFile();
+  if (file.types.some((t) => typeKey(t.name) === typeKey(name))) return;
+  file.types.push({ name, createdAt: nowIso() });
+  await saveTypesFile(file);
+}
+
+export async function createAssetType(name: string): Promise<string[]> {
+  const library = await getTypeLibrary();
+  const used = await usedTypesAcrossTables();
+  if ([...library, ...used].some((t) => typeKey(t) === typeKey(name))) {
+    throw new ApiError(409, 'ASSET_TYPE_DUPLICATE', '该资产类型已存在');
+  }
+  const file = await loadTypesFile();
+  file.types.push({ name, createdAt: nowIso() });
+  await saveTypesFile(file);
+  return unionTypeNames(
+    file.types.map((t) => t.name),
+    used,
+  );
+}
+
+export interface CreateTableInput {
+  name: string;
+  year: number;
+  inheritFromTableId?: string | null;
+}
+
+export async function createTable(input: CreateTableInput): Promise<TableMeta> {
+  const index = await loadIndex();
+  const now = nowIso();
+  const id = newTableId(index.tables);
+
+  let inherited: AssetInput[] = [];
+  if (input.inheritFromTableId) {
+    const source = index.tables.find((t) => t.id === input.inheritFromTableId);
+    if (!source) throw notFound('继承来源表格不存在');
+    const sourceAssets = await readAssets(source.id);
+    const today = todayYMD();
+    inherited = sourceAssets
+      .filter((asset) => !isFullyDepreciated(asset, today))
+      .map(({ serial: _serial, ...rest }) => rest);
+    for (const asset of inherited) {
+      if (asset.assetType) await ensureTypeInLibrary(asset.assetType);
+    }
+  }
+
+  const table: TableMeta = {
+    id,
+    name: input.name,
+    year: input.year,
+    sourceTableId: input.inheritFromTableId ?? null,
+    createdAt: now,
+    updatedAt: now,
+    lastOpenedAt: now,
+  };
+
+  const asOf = defaultAsOf(table.year);
+  const buffer = await buildWorkbookBuffer(
+    { name: table.name, year: table.year },
+    inherited.map((a, i) => ({ ...a, serial: i + 1 })),
+    asOf,
+  );
+  await fs.mkdir(TABLES_DIR, { recursive: true });
+  await atomicWrite(tableFile(id), buffer);
+
+  index.tables.push(table);
+  await saveIndex(index);
+  return table;
+}
+
+export async function renameTable(id: string, name: string): Promise<TableMeta> {
+  return updateTableInIndex(id, (t) => ({ ...t, name, updatedAt: nowIso() }));
+}
+
+export async function touchTable(id: string): Promise<TableMeta> {
+  return updateTableInIndex(id, (t) => ({ ...t, lastOpenedAt: nowIso() }));
+}
+
+export async function deleteTable(id: string): Promise<void> {
+  const index = await loadIndex();
+  const idx = index.tables.findIndex((t) => t.id === id);
+  if (idx < 0) throw notFound('表格不存在');
+  await backupTableFile(id);
+  const file = tableFile(id);
+  if (await exists(file)) await fs.unlink(file);
+  index.tables.splice(idx, 1);
+  await saveIndex(index);
+}

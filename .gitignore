@@ -1,0 +1,33 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 日志
+*.log
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 环境变量（apps/web/.env.pages 为 Pages 构建配置，需入库）
+.env
+.env.local
+.env.*.local
+
+# 本地账套运行数据（含备份与用户资产），不入库
+data/
+
+# 根目录原始账表（含个人财务数据），不入库；如需备份请手动 git add -f
+/*.xlsx
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 测试与缓存
+coverage/
+.vite/
+.cache/
