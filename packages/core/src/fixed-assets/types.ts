@@ -8,6 +8,7 @@ export interface AssetInput {
   salvageRate: number;
   price: number;
   purchaseDate: string;
+  startMonth: string;
   remark: string;
 }
 
@@ -26,6 +27,9 @@ export interface AssetComputed {
 }
 
 export interface AssetView extends AssetRecord, AssetComputed {
+  /** 购买月份 ≤ 快照月份 */
+  purchased: boolean;
+  /** 计入统计与图表：已采购且类型匹配筛选 */
   visible: boolean;
 }
 

@@ -1,3 +1,4 @@
+import { type AssetRecord } from '@kbc/core';
 import { INDEX_FILE, TYPES_FILE, readJson, atomicWrite } from '../../data-paths';
 
 export interface TableMeta {
@@ -23,6 +24,22 @@ export interface AssetTypeEntry {
 export interface TypesFile {
   version: number;
   types: AssetTypeEntry[];
+}
+
+export interface AssetFile {
+  version: number;
+  assets: AssetRecord[];
+}
+
+export async function loadAssetFile(file: string): Promise<AssetFile | null> {
+  const data = await readJson<AssetFile>(file);
+  if (!data || !Array.isArray(data.assets)) return null;
+  return data;
+}
+
+export async function saveAssetFile(file: string, assets: AssetRecord[]): Promise<void> {
+  const payload: AssetFile = { version: 1, assets };
+  await atomicWrite(file, JSON.stringify(payload, null, 2));
 }
 
 export async function loadIndex(): Promise<IndexFile> {

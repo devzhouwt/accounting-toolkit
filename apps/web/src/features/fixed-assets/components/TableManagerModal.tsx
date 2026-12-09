@@ -158,8 +158,9 @@ export function TableManagerModal({ open, tables, activeId, onClose, onSelect, o
               </Form.Item>
               <Form.Item
                 name="year"
-                label="统计年度"
-                rules={[{ required: true, message: '请输入统计年度' }]}
+                label="默认年度"
+                rules={[{ required: true, message: '请输入默认年度' }]}
+                extra="仅作为打开表格时的默认视图年份，快照月份可切换到任意年月"
               >
                 <InputNumber
                   min={2000}
@@ -236,7 +237,7 @@ export function TableManagerModal({ open, tables, activeId, onClose, onSelect, o
                 title={
                   <Space>
                     <span>{table.name}</span>
-                    <Tag>统计年度 {table.year}</Tag>
+                    <Tag>默认年度 {table.year}</Tag>
                     {table.id === activeId && <Tag color="blue">当前</Tag>}
                   </Space>
                 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { SEED_ASSETS, SEED_ASSET_TYPES, defaultAsOf } from '@kbc/core';
+import { SEED_ASSETS, SEED_ASSET_TYPES } from '@kbc/core';
 import {
   INDEX_FILE,
   MIGRATION_FILE,
@@ -12,8 +12,7 @@ import {
   nowIso,
   tableFile,
 } from './data-paths';
-import { saveIndex, saveTypesFile, type TableMeta } from './features/fixed-assets/model';
-import { buildWorkbookBuffer } from '@kbc/core/workbook';
+import { saveAssetFile, saveIndex, saveTypesFile, type TableMeta } from './features/fixed-assets/model';
 import { ensureTypeFile, newTableId } from './features/fixed-assets/store';
 
 const SOURCE_TEMPLATES = ['固定资产折旧表-修复版.xlsx', '固定资产折旧表-资产类型模板.xlsx'];
@@ -55,13 +54,8 @@ export async function ensureInitialized(): Promise<void> {
     };
 
     const assets = SEED_ASSETS.map((asset, index) => ({ ...asset, serial: index + 1 }));
-    const buffer = await buildWorkbookBuffer(
-      { name: table.name, year },
-      assets,
-      defaultAsOf(year),
-    );
     await fs.mkdir(TABLES_DIR, { recursive: true });
-    await atomicWrite(tableFile(table.id), buffer);
+    await saveAssetFile(tableFile(table.id), assets);
 
     await saveTypesFile({
       version: 1,

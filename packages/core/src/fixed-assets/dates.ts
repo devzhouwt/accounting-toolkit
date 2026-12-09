@@ -45,32 +45,72 @@ export function ymdToUtcDate(v: YMD): Date {
   return new Date(Date.UTC(v.y, v.m - 1, v.d));
 }
 
-export function todayYMD(now = new Date()): string {
-  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
-}
-
-export function fullMonthsBetween(from: YMD, to: YMD): number {
-  let months = (to.y - from.y) * 12 + (to.m - from.m);
-  if (to.d < from.d) months -= 1;
-  return months;
-}
-
-export function defaultAsOf(year: number, today = todayYMD()): string {
+export function defaultAsOf(year: number, today = todayYM()): string {
   const todayYear = Number(today.slice(0, 4));
-  if (year < todayYear) return `${year}-12-31`;
-  if (year > todayYear) return `${year}-01-01`;
+  if (year < todayYear) return `${year}-12`;
+  if (year > todayYear) return `${year}-01`;
   return today;
 }
 
-export function clampAsOf(year: number, value: string | null | undefined): string {
-  if (!value || !isYMD(value)) return defaultAsOf(year);
-  const min = `${year}-01-01`;
-  const max = `${year}-12-31`;
-  if (value < min) return min;
-  if (value > max) return max;
+/** 快照月份允许跨年：只校验格式，非法或缺失时回落到该表的默认月。 */
+export function normalizeAsOf(year: number, value: string | null | undefined): string {
+  if (!value || !isYM(value)) return defaultAsOf(year);
   return value;
 }
 
 export function dateToYMD(date: Date): string {
   return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+export interface YM {
+  y: number;
+  m: number;
+}
+
+const MONTH_RE = /^(\d{4})-(\d{2})$/;
+
+export function parseYM(s: string): YM | null {
+  const match = MONTH_RE.exec(s);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  if (m < 1 || m > 12) return null;
+  return { y, m };
+}
+
+export function isYM(s: string): boolean {
+  return parseYM(s) !== null;
+}
+
+export function formatYM(v: YM): string {
+  return `${v.y}-${pad2(v.m)}`;
+}
+
+/** 以 12 为步长的连续月序号，便于做差值比较。 */
+export function monthIndex(v: YM): number {
+  return v.y * 12 + (v.m - 1);
+}
+
+export function monthOf(v: YMD): YM {
+  return { y: v.y, m: v.m };
+}
+
+export function compareYM(a: YM, b: YM): number {
+  return monthIndex(a) - monthIndex(b);
+}
+
+export function addMonths(v: YM, n: number): YM {
+  const idx = monthIndex(v) + n;
+  return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
+}
+
+/** 折旧起始月默认取购买日期所在月的下一个月。 */
+export function defaultStartMonth(purchaseDate: string): string {
+  const purchase = parseYMD(purchaseDate);
+  if (!purchase) return '';
+  return formatYM(addMonths(monthOf(purchase), 1));
+}
+
+export function todayYM(now = new Date()): string {
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
 }

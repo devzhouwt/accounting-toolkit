@@ -10,6 +10,7 @@ export const SEED_ASSETS: AssetInput[] = [
     salvageRate: 0.05,
     price: 4419.47,
     purchaseDate: '2023-10-12',
+    startMonth: '2023-11',
     remark: '',
   },
   {
@@ -19,6 +20,7 @@ export const SEED_ASSETS: AssetInput[] = [
     salvageRate: 0.05,
     price: 3701.06,
     purchaseDate: '2024-05-05',
+    startMonth: '2024-06',
     remark: '',
   },
 ];

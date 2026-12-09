@@ -16,7 +16,7 @@ export const TYPES_FILE = path.join(FA_ROOT, 'asset-types.json');
 export const MIGRATION_FILE = path.join(FA_ROOT, 'migration.json');
 
 export function tableFile(tableId: string): string {
-  return path.join(TABLES_DIR, `${tableId}.xlsx`);
+  return path.join(TABLES_DIR, `${tableId}.json`);
 }
 
 export function tableBackupDir(tableId: string): string {

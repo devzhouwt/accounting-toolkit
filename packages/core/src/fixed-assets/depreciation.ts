@@ -1,4 +1,4 @@
-import { compareYMD, fullMonthsBetween, parseYMD, type YMD } from './dates';
+import { compareYM, monthIndex, monthOf, parseYM, parseYMD } from './dates';
 import type { AssetComputed } from './types';
 
 export interface AssetCalculable {
@@ -6,6 +6,8 @@ export interface AssetCalculable {
   salvageRate: number;
   lifeYears: number;
   purchaseDate: string;
+  /** 折旧起始月（YYYY-MM），首个计提月份。 */
+  startMonth: string;
 }
 
 export function round2(value: number): number {
@@ -30,11 +32,52 @@ export function baseCalc(input: AssetCalculable): BaseResult {
   return { salvage, depreciable, monthly };
 }
 
+/**
+ * 截至快照月（含当月）累计已计提金额。
+ * k 为从折旧起始月起算的第 k 个月，k <= 0 表示尚未开始折旧。
+ * 该式与 workbook.ts 的 accumulatedExpr 逐分支对应，改动必须同步。
+ */
+export function accumulatedAt(
+  k: number,
+  totalMonths: number,
+  monthly: number,
+  depreciable: number,
+): number {
+  if (k <= 0) return 0;
+  if (k >= totalMonths) return depreciable;
+  return Math.min(round2(k * monthly), depreciable);
+}
+
+/**
+ * 快照当月的计提额，取相邻两期累计之差。
+ * k 超过末期时差值自然归零，最后一期的尾差由 k = totalMonths 分支产生。
+ */
+export function monthCharge(
+  k: number,
+  totalMonths: number,
+  monthly: number,
+  depreciable: number,
+): number {
+  if (k <= 0) return 0;
+  return round2(
+    accumulatedAt(k, totalMonths, monthly, depreciable) -
+      accumulatedAt(k - 1, totalMonths, monthly, depreciable),
+  );
+}
+
+/** 快照月与折旧起始月之间的月差 + 1，即含当月的已计提月数。 */
+export function monthsChargedThrough(startMonth: string, asOf: string): number | null {
+  const start = parseYM(startMonth);
+  const as = parseYM(asOf);
+  if (!start || !as) return null;
+  return monthIndex(as) - monthIndex(start) + 1;
+}
+
 export function calcAsset(input: AssetCalculable, asOf: string): AssetComputed {
   const { salvage, depreciable, monthly } = baseCalc(input);
-  const purchase = parseYMD(input.purchaseDate);
-  const as = parseYMD(asOf);
-  if (!purchase || !as) {
+  const totalMonths = input.lifeYears * 12;
+  const k = monthsChargedThrough(input.startMonth, asOf);
+  if (k === null) {
     return {
       salvage,
       depreciable,
@@ -46,25 +89,14 @@ export function calcAsset(input: AssetCalculable, asOf: string): AssetComputed {
     };
   }
 
-  const totalMonths = input.lifeYears * 12;
-  const rawMonths = fullMonthsBetween(purchase, as);
-  const n = Math.max(0, rawMonths);
-  const accumulated = Math.min(round2(n * monthly), depreciable);
-
-  let currentMonth = 0;
-  const monthStart: YMD = { y: as.y, m: as.m, d: 1 };
-  if (compareYMD(purchase, monthStart) < 0 && n < totalMonths) {
-    currentMonth =
-      n + 1 >= totalMonths ? round2(depreciable - n * monthly) : monthly;
-  }
-
+  const accumulated = accumulatedAt(k, totalMonths, monthly, depreciable);
   return {
     salvage,
     depreciable,
     monthly,
-    monthsElapsed: n,
+    monthsElapsed: Math.max(0, k),
     accumulated,
-    currentMonth,
+    currentMonth: monthCharge(k, totalMonths, monthly, depreciable),
     netValue: round2(input.price - accumulated),
   };
 }
@@ -76,35 +108,38 @@ export interface MonthlySchedule {
 
 export function monthlySchedule(input: AssetCalculable, year: number): MonthlySchedule {
   const { depreciable, monthly } = baseCalc(input);
-  const purchase = parseYMD(input.purchaseDate);
+  const start = parseYM(input.startMonth);
   const totalMonths = input.lifeYears * 12;
   const amounts: number[] = [];
   const passedMonths: Array<number | null> = [];
 
   for (let m = 1; m <= 12; m += 1) {
-    const monthStart: YMD = { y: year, m, d: 1 };
-    if (!purchase || compareYMD(purchase, monthStart) >= 0) {
-      amounts.push(0);
-      passedMonths.push(null);
-      continue;
-    }
-    const g = fullMonthsBetween(purchase, monthStart);
-    passedMonths.push(g);
-    if (g >= totalMonths) {
-      amounts.push(0);
-    } else if (g + 1 >= totalMonths) {
-      amounts.push(round2(depreciable - g * monthly));
-    } else {
-      amounts.push(monthly);
-    }
+    const k = start ? year * 12 + (m - 1) - monthIndex(start) + 1 : null;
+    passedMonths.push(k === null || k <= 0 ? null : k);
+    amounts.push(k === null ? 0 : monthCharge(k, totalMonths, monthly, depreciable));
   }
 
   return { amounts, passedMonths };
 }
 
 export function isFullyDepreciated(input: AssetCalculable, today: string): boolean {
-  const computed = calcAsset(input, today);
-  return computed.depreciable - computed.accumulated < 0.01;
+  const k = monthsChargedThrough(input.startMonth, today);
+  if (k === null) return false;
+  return k >= input.lifeYears * 12;
+}
+
+export function isPurchased(purchaseDate: string, asOf: string): boolean {
+  const purchase = parseYMD(purchaseDate);
+  const as = parseYM(asOf);
+  if (!purchase || !as) return false;
+  return compareYM(monthOf(purchase), as) <= 0;
+}
+
+export function matchesType(assetType: string, activeType: string): boolean {
+  if (!activeType || activeType === '全部类型') return true;
+  const type = (assetType ?? '').trim();
+  if (activeType === '未分类') return type === '';
+  return type === activeType;
 }
 
 export function isVisible(
@@ -112,11 +147,7 @@ export function isVisible(
   asOf: string,
   activeType: string,
 ): boolean {
-  if (asset.purchaseDate > asOf) return false;
-  if (!activeType || activeType === '全部类型') return true;
-  const type = (asset.assetType ?? '').trim();
-  if (activeType === '未分类') return type === '';
-  return type === activeType;
+  return isPurchased(asset.purchaseDate, asOf) && matchesType(asset.assetType, activeType);
 }
 
 export function fmtMoney(value: number): string {

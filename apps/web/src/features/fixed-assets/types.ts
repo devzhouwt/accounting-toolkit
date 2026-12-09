@@ -32,7 +32,10 @@ export interface AssetView {
   currentMonth: number;
   netValue: number;
   purchaseDate: string;
+  startMonth: string;
   remark: string;
+  /** 与 core 同步：购买月份 ≤ 快照月份 */
+  purchased: boolean;
   visible: boolean;
 }
 
@@ -41,6 +44,10 @@ export interface GridCell {
   raw?: string;
   align?: 'left' | 'center' | 'right';
   b?: boolean;
+  /** 与 core GridCell 同步：时间上下文取值的高亮标记 */
+  accent?: boolean;
+  /** 与 core GridCell 同步：可点击编辑的时间字段 */
+  edit?: 'asOf' | 'year';
   muted?: boolean;
   aux?: boolean;
   colSpan?: number;
@@ -49,6 +56,10 @@ export interface GridCell {
 export interface GridRow {
   kind: 'title' | 'subtitle' | 'spacer' | 'summary' | 'header' | 'data';
   cells: GridCell[];
+  /** 与 core 同步：数据行资产序号（行选中用） */
+  serial?: number;
+  /** 与 core 同步：尚未采购的灰色行 */
+  pending?: boolean;
 }
 
 export interface SheetGrid {
@@ -83,6 +94,7 @@ export interface AssetPayload {
   salvageRate: number;
   price: number;
   purchaseDate: string;
+  startMonth: string;
   remark: string;
 }
 

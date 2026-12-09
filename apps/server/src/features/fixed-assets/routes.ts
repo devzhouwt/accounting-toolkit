@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { buildView, clampAsOf, validateAssetInput, validateTypeName } from '@kbc/core';
+import { buildView, normalizeAsOf, validateAssetInput, validateTypeName } from '@kbc/core';
 import { buildWorkbookBuffer } from '@kbc/core/workbook';
 import { badRequest, conflict, notFound } from '../../errors';
 import type { TableMeta } from './model';
@@ -62,7 +62,7 @@ function parseTableInput(body: Record<string, unknown>): { name: string; year: n
   }
   const year = Number(body.year);
   if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw badRequest('INVALID_YEAR', '统计年度须为 2000–2100 的整数');
+    throw badRequest('INVALID_YEAR', '默认年度须为 2000–2100 的整数');
   }
   return { name, year };
 }
@@ -160,7 +160,7 @@ fixedAssetsRouter.post(
 
     const assets = await readAssets(table.id);
     assets.push({ ...asset, serial: assets.length + 1 });
-    const updated = await writeAssets(table, assets, clampAsOf(table.year, queryStr(req, 'asOf')));
+    const updated = await writeAssets(table, assets);
     res.status(201).json(
       await buildViewFor(updated, queryStr(req, 'asOf'), queryStr(req, 'assetType')),
     );
@@ -185,7 +185,7 @@ fixedAssetsRouter.put(
     if (idx < 0) throw notFound('资产不存在');
     assets[idx] = { ...asset, serial };
 
-    const updated = await writeAssets(table, assets, clampAsOf(table.year, queryStr(req, 'asOf')));
+    const updated = await writeAssets(table, assets);
     res.json(await buildViewFor(updated, queryStr(req, 'asOf'), queryStr(req, 'assetType')));
   }),
 );
@@ -199,7 +199,7 @@ fixedAssetsRouter.delete(
     const next = assets.filter((item) => item.serial !== serial);
     if (next.length === assets.length) throw notFound('资产不存在');
 
-    const updated = await writeAssets(table, next, clampAsOf(table.year, queryStr(req, 'asOf')));
+    const updated = await writeAssets(table, next);
     res.json(await buildViewFor(updated, queryStr(req, 'asOf'), queryStr(req, 'assetType')));
   }),
 );
@@ -209,7 +209,7 @@ fixedAssetsRouter.get(
   wrap(async (req, res) => {
     const table = await getTable(req.params.id);
     const assets = await readAssets(table.id);
-    const asOf = clampAsOf(table.year, queryStr(req, 'asOf'));
+    const asOf = normalizeAsOf(table.year, queryStr(req, 'asOf'));
     const buffer = await buildWorkbookBuffer(
       { name: table.name, year: table.year },
       assets,

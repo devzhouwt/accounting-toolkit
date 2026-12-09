@@ -4,8 +4,8 @@ import {
   type AssetRecord,
   type AssetView,
 } from './types';
-import { calcAsset, fmtMoney, fmtRate, isVisible, monthlySchedule, round2 } from './depreciation';
-import { clampAsOf } from './dates';
+import { calcAsset, fmtMoney, fmtRate, isPurchased, isVisible, matchesType, monthlySchedule, round2 } from './depreciation';
+import { normalizeAsOf, parseYM } from './dates';
 import { typeKey } from './asset-types';
 import { AppError } from './errors';
 import { SHEET_DETAIL, SHEET_MONTHLY } from './sheets';
@@ -25,6 +25,10 @@ export interface GridCell {
   raw?: string;
   align?: 'left' | 'center' | 'right';
   b?: boolean;
+  /** 时间上下文取值（快照月份 / 当前年份）的高亮标记 */
+  accent?: boolean;
+  /** 可点击编辑的时间字段：快照月份或年份 */
+  edit?: 'asOf' | 'year';
   muted?: boolean;
   aux?: boolean;
   colSpan?: number;
@@ -33,6 +37,10 @@ export interface GridCell {
 export interface GridRow {
   kind: 'title' | 'subtitle' | 'spacer' | 'summary' | 'header' | 'data';
   cells: GridCell[];
+  /** 数据行的资产序号，用于整行选中 */
+  serial?: number;
+  /** 尚未采购：置底灰色展示，计算字段留空 */
+  pending?: boolean;
 }
 
 export interface SheetGrid {
@@ -96,7 +104,9 @@ export interface BuildViewInput {
 
 export function buildView(input: BuildViewInput): ViewResponse {
   const { table, assets, libraryTypes } = input;
-  const asOf = clampAsOf(table.year, input.asOfParam);
+  const asOf = normalizeAsOf(table.year, input.asOfParam);
+  // 表格年份只是默认视图年份；快照跨年时，每月折旧额与图表都跟随快照年
+  const asOfYear = parseYM(asOf)!.y;
 
   const usedTypes: string[] = [];
   for (const asset of assets) {
@@ -126,13 +136,17 @@ export function buildView(input: BuildViewInput): ViewResponse {
   const views: AssetView[] = assets.map((asset) => ({
     ...asset,
     ...calcAsset(asset, asOf),
+    purchased: isPurchased(asset.purchaseDate, asOf),
     visible: isVisible(asset, asOf, activeType),
   }));
-  const visible = views.filter((v) => v.visible);
+  // 类型筛选命中的资产全部展示；未采购的置底灰色展示，但不计入统计与图表
+  const matched = views.filter((v) => matchesType(v.assetType, activeType));
+  const purchased = matched.filter((v) => v.purchased);
+  const pending = matched.filter((v) => !v.purchased);
 
   const schedules = new Map<number, ReturnType<typeof monthlySchedule>>();
-  for (const asset of visible) {
-    schedules.set(asset.serial, monthlySchedule(asset, table.year));
+  for (const asset of purchased) {
+    schedules.set(asset.serial, monthlySchedule(asset, asOfYear));
   }
 
   const months = new Array<number>(12).fill(0);
@@ -144,10 +158,10 @@ export function buildView(input: BuildViewInput): ViewResponse {
   for (let i = 0; i < months.length; i += 1) months[i] = round2(months[i]);
 
   const summary: ViewSummary = {
-    count: visible.length,
-    totalPrice: round2(visible.reduce((sum, a) => sum + a.price, 0)),
-    currentMonth: round2(visible.reduce((sum, a) => sum + a.currentMonth, 0)),
-    totalNetValue: round2(visible.reduce((sum, a) => sum + a.netValue, 0)),
+    count: purchased.length,
+    totalPrice: round2(purchased.reduce((sum, a) => sum + a.price, 0)),
+    currentMonth: round2(purchased.reduce((sum, a) => sum + a.currentMonth, 0)),
+    totalNetValue: round2(purchased.reduce((sum, a) => sum + a.netValue, 0)),
     months,
   };
 
@@ -161,18 +175,19 @@ export function buildView(input: BuildViewInput): ViewResponse {
     summary,
     chart: { months: MONTH_LABELS, values: months },
     sheets: [
-      buildDetailGrid(visible, months, asOf),
-      buildMonthlyGrid(table, visible, schedules),
+      buildDetailGrid(purchased, pending, months, asOf),
+      buildMonthlyGrid(asOfYear, purchased, pending, schedules),
     ],
   };
 }
 
 function buildDetailGrid(
-  visible: AssetView[],
+  purchased: AssetView[],
+  pending: AssetView[],
   months: number[],
   asOf: string,
 ): SheetGrid {
-  const W = 16;
+  const W = 17;
   const rows: GridRow[] = [];
 
   rows.push(
@@ -188,32 +203,32 @@ function buildDetailGrid(
   rows.push(makeRow('spacer', W, []));
   rows.push(
     makeRow('summary', W, [
-      { col: 1, cell: { t: '查看日期', b: true } },
-      { col: 2, span: 4, cell: { t: asOf, align: 'center' } },
+      { col: 1, cell: { t: '快照月份', b: true } },
+      { col: 2, span: 4, cell: { t: asOf, b: true, accent: true, edit: 'asOf', align: 'center' } },
     ]),
   );
   rows.push(
     makeRow('summary', W, [
       { col: 1, cell: { t: '资产数量', b: true } },
-      { col: 2, cell: { t: String(visible.length), align: 'center' } },
+      { col: 2, cell: { t: String(purchased.length), align: 'center' } },
       { col: 3, cell: { t: '购买原价', b: true } },
-      { col: 4, cell: moneyCell(visible.reduce((sum, a) => sum + a.price, 0)) },
+      { col: 4, cell: moneyCell(purchased.reduce((sum, a) => sum + a.price, 0)) },
     ]),
   );
   rows.push(makeRow('spacer', W, []));
   rows.push(
     makeRow('summary', W, [
       { col: 1, cell: { t: '本月折旧', b: true } },
-      { col: 2, cell: moneyCell(visible.reduce((sum, a) => sum + a.currentMonth, 0)) },
+      { col: 2, cell: moneyCell(purchased.reduce((sum, a) => sum + a.currentMonth, 0)) },
       { col: 3, cell: { t: '当前净值', b: true } },
-      { col: 4, cell: moneyCell(visible.reduce((sum, a) => sum + a.netValue, 0)) },
+      { col: 4, cell: moneyCell(purchased.reduce((sum, a) => sum + a.netValue, 0)) },
     ]),
   );
   rows.push(makeRow('spacer', W, []));
 
   const headers = [
     '序号', '固定资产', '资产类型', '折旧年限', '残值率', '原价', '残值', '购买日期',
-    '月折旧额', '本月折旧额', '累计折旧额', '净值', '备注', '', '月份', '月度折旧',
+    '折旧起始月', '月折旧额', '本月折旧额', '累计折旧额', '净值', '备注', '', '月份', '月度折旧',
   ];
   rows.push(
     makeRow('header', W, headers.map((label, col) => ({
@@ -222,9 +237,11 @@ function buildDetailGrid(
     }))),
   );
 
-  const rowCount = Math.max(visible.length, 12);
+  const all = [...purchased, ...pending];
+  const rowCount = Math.max(all.length, 12);
   for (let i = 0; i < rowCount; i += 1) {
-    const asset = visible[i];
+    const asset = all[i];
+    const isPending = Boolean(asset && !asset.purchased);
     const monthLabel = i < 12 ? MONTH_LABELS[i] : '';
     const monthValue = i < 12 ? months[i] : 0;
     const entries: Entry[] = [];
@@ -246,31 +263,39 @@ function buildDetailGrid(
         { col: 5, cell: moneyCell(asset.price) },
         { col: 6, cell: moneyCell(asset.salvage) },
         { col: 7, cell: { t: asset.purchaseDate, align: 'center' } },
-        { col: 8, cell: moneyCell(asset.monthly) },
-        { col: 9, cell: moneyCell(asset.currentMonth) },
-        { col: 10, cell: moneyCell(asset.accumulated) },
-        { col: 11, cell: moneyCell(asset.netValue) },
-        { col: 12, cell: { t: asset.remark || '', align: 'left' } },
+        { col: 8, cell: { t: asset.startMonth, align: 'center' } },
+        { col: 9, cell: moneyCell(asset.monthly) },
+        // 尚未采购：本月折旧、累计折旧、净值留空
+        { col: 10, cell: isPending ? { t: '' } : moneyCell(asset.currentMonth) },
+        { col: 11, cell: isPending ? { t: '' } : moneyCell(asset.accumulated) },
+        { col: 12, cell: isPending ? { t: '' } : moneyCell(asset.netValue) },
+        { col: 13, cell: { t: asset.remark || '', align: 'left' } },
       );
     }
 
     entries.push(
-      { col: 13, cell: { t: '' } },
-      { col: 14, cell: { t: monthLabel, align: 'center' } },
-      { col: 15, cell: moneyCell(monthValue) },
+      { col: 14, cell: { t: '' } },
+      { col: 15, cell: { t: monthLabel, align: 'center' } },
+      { col: 16, cell: moneyCell(monthValue) },
     );
-    rows.push(makeRow('data', W, entries));
+    const row = makeRow('data', W, entries);
+    if (asset) {
+      row.serial = asset.serial;
+      if (isPending) row.pending = true;
+    }
+    rows.push(row);
   }
 
   return { name: SHEET_DETAIL, rows };
 }
 
 function buildMonthlyGrid(
-  table: FixedAssetsTableMeta,
-  visible: AssetView[],
+  year: number,
+  purchased: AssetView[],
+  pending: AssetView[],
   schedules: Map<number, ReturnType<typeof monthlySchedule>>,
 ): SheetGrid {
-  const W = 5 + 24;
+  const W = 6 + 24;
   const rows: GridRow[] = [];
 
   rows.push(
@@ -281,36 +306,45 @@ function buildMonthlyGrid(
   rows.push(
     makeRow('summary', W, [
       { col: 1, cell: { t: '当前年份', b: true } },
-      { col: 2, cell: { t: String(table.year), align: 'center' } },
+      { col: 2, cell: { t: String(year), b: true, accent: true, edit: 'year', align: 'center' } },
     ]),
   );
 
-  const headerEntries: Entry[] = ['序号', '固定资产', '可折旧金额', '月折旧额', '购买日期'].map(
-    (label, col) => ({ col, cell: { t: label, b: true, align: 'center' } }),
-  );
+  const headerEntries: Entry[] = [
+    '序号', '固定资产', '可折旧金额', '月折旧额', '购买日期', '折旧起始月',
+  ].map((label, col) => ({ col, cell: { t: label, b: true, align: 'center' } }));
   MONTH_LABELS.forEach((label, m) => {
     headerEntries.push({
-      col: 5 + m * 2,
+      col: 6 + m * 2,
       span: 2,
       cell: { t: label, b: true, align: 'center' },
     });
   });
   rows.push(makeRow('header', W, headerEntries));
 
-  for (const asset of visible) {
-    const schedule = schedules.get(asset.serial)!;
+  const all = [...purchased, ...pending];
+  for (const asset of all) {
+    const isPending = !asset.purchased;
+    const schedule = schedules.get(asset.serial);
     const entries: Entry[] = [
       { col: 0, cell: { t: String(asset.serial), raw: String(asset.serial), align: 'center' } },
       { col: 1, cell: { t: asset.name, align: 'left' } },
       { col: 2, cell: moneyCell(asset.depreciable) },
       { col: 3, cell: moneyCell(asset.monthly) },
       { col: 4, cell: { t: asset.purchaseDate, align: 'center' } },
+      { col: 5, cell: { t: asset.startMonth, align: 'center' } },
     ];
     MONTH_LABELS.forEach((_label, m) => {
-      const passed = schedule.passedMonths[m];
+      if (isPending) {
+        // 尚未采购：已计提月数与月度计划留空
+        entries.push({ col: 6 + m * 2, cell: { t: '' } });
+        entries.push({ col: 7 + m * 2, cell: { t: '' } });
+        return;
+      }
+      const passed = schedule!.passedMonths[m];
       entries.push(
         {
-          col: 5 + m * 2,
+          col: 6 + m * 2,
           cell: {
             t: passed === null ? '' : String(passed),
             raw: passed === null ? '' : String(passed),
@@ -318,10 +352,13 @@ function buildMonthlyGrid(
             aux: true,
           },
         },
-        { col: 6 + m * 2, cell: moneyCell(schedule.amounts[m]) },
+        { col: 7 + m * 2, cell: moneyCell(schedule!.amounts[m]) },
       );
     });
-    rows.push(makeRow('data', W, entries));
+    const row = makeRow('data', W, entries);
+    row.serial = asset.serial;
+    if (isPending) row.pending = true;
+    rows.push(row);
   }
 
   return { name: SHEET_MONTHLY, rows };

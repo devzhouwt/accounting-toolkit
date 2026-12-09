@@ -14,11 +14,10 @@ import {
   Statistic,
   Tabs,
   Tag,
-  Tooltip,
   Typography,
 } from 'antd';
 import { DownloadOutlined, DownOutlined, PlusOutlined, SettingOutlined, UpOutlined } from '@ant-design/icons';
-import dayjs, { type Dayjs } from 'dayjs';
+import dayjs from 'dayjs';
 import { useSearchParams } from 'react-router-dom';
 import { ALL_TYPES, UNCATEGORIZED, defaultAsOf } from '@kbc/core';
 import { api, IS_STATIC } from '../api';
@@ -30,7 +29,7 @@ import { ReadOnlyGrid } from '../components/ReadOnlyGrid';
 import { TableManagerModal } from '../components/TableManagerModal';
 
 export function FixedAssetsPage() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearch = useRef(searchParams);
 
@@ -44,6 +43,7 @@ export function FixedAssetsPage() {
   const [downloading, setDownloading] = useState(false);
   const [tabKey, setTabKey] = useState('detail');
   const [chartOpen, setChartOpen] = useState(false);
+  const [cellEdit, setCellEdit] = useState<'asOf' | 'year' | null>(null);
 
   const [managerOpen, setManagerOpen] = useState(false);
   const [assetModalOpen, setAssetModalOpen] = useState(false);
@@ -57,6 +57,7 @@ export function FixedAssetsPage() {
       setTableId(next.table.id);
       setAsOf(next.asOf);
       setTypeFilter(next.activeType);
+      setCellEdit(null);
       setTables((prev) => {
         const exists = prev.some((t) => t.id === next.table.id);
         const merged = exists
@@ -132,26 +133,75 @@ export function FixedAssetsPage() {
     }));
   }, [view]);
 
+  const applyAsOf = useCallback(
+    (next: string) => {
+      if (!tableId || next === asOf) return;
+      setAsOf(next);
+      void loadView(tableId, next, typeFilter);
+    },
+    [tableId, asOf, typeFilter, loadView],
+  );
+
+  const confirmYear = (year: number) => {
+    const target = `${year}-12`;
+    if (asOf === target) return;
+    modal.confirm({
+      title: `切换到 ${year} 年`,
+      content: `折旧明细表的快照月份将同步修改为 ${target}。`,
+      okText: '确认切换',
+      cancelText: '取消',
+      onOk: () => applyAsOf(target),
+    });
+  };
+
+  const renderCellEditor = (kind: 'asOf' | 'year') => (
+    <DatePicker
+      open
+      autoFocus
+      size="small"
+      suffixIcon={null}
+      picker={kind === 'asOf' ? 'month' : 'year'}
+      style={{ width: '100%' }}
+      allowClear={false}
+      value={asOf ? dayjs(`${asOf}-01`) : undefined}
+      onOpenChange={(open) => {
+        if (!open) setCellEdit(null);
+      }}
+      onChange={(value) => {
+        setCellEdit(null);
+        if (!value) return;
+        if (kind === 'asOf') {
+          applyAsOf(value.format('YYYY-MM'));
+        } else {
+          confirmYear(value.year());
+        }
+      }}
+    />
+  );
+
   const tabItems = useMemo(() => {
     if (!view) return [];
     return view.sheets.map((sheet, index) => ({
       key: index === 0 ? 'detail' : 'monthly',
       label: sheet.name,
-      children: <ReadOnlyGrid sheet={sheet} />,
+      children: (
+        <ReadOnlyGrid
+          sheet={sheet}
+          editing={cellEdit}
+          onEdit={setCellEdit}
+          renderEditor={renderCellEditor}
+        />
+      ),
     }));
-  }, [view]);
+    // renderCellEditor 依赖 asOf 与当前表格，随它们一起刷新
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, cellEdit, asOf]);
 
   const handleTableChange = (id: string) => {
     const table = tables.find((t) => t.id === id);
     if (!table) return;
+    setCellEdit(null);
     void loadView(id, defaultAsOf(table.year), ALL_TYPES, true);
-  };
-
-  const handleDateChange = (value: Dayjs | null) => {
-    if (!tableId || !value) return;
-    const next = value.format('YYYY-MM-DD');
-    setAsOf(next);
-    void loadView(tableId, next, typeFilter);
   };
 
   const handleTypeChange = (value: string) => {
@@ -186,8 +236,10 @@ export function FixedAssetsPage() {
       const next = await api.addAsset(view.table.id, body, asOf, typeFilter);
       applyView(next);
       const added = next.assets[next.assets.length - 1];
-      if (added && !added.visible) {
-        message.warning('资产已保存，但当前查看日期或类型筛选下不可见');
+      if (added && !added.purchased) {
+        message.warning('资产已保存；尚未采购，已置于表格末尾灰色显示');
+      } else if (added && !added.visible) {
+        message.warning('资产已保存，但类型与当前筛选不匹配，暂不显示');
       } else {
         message.success('资产已添加');
       }
@@ -198,8 +250,10 @@ export function FixedAssetsPage() {
     const next = await api.updateAsset(view.table.id, target.serial, body, asOf, typeFilter);
     applyView(next);
     const updated = next.assets.find((asset) => asset.serial === target.serial);
-    if (updated && !updated.visible) {
-      message.warning('已保存，但该资产在当前查看日期或类型筛选下不可见');
+    if (updated && !updated.purchased) {
+      message.warning('已保存；尚未采购，已置于表格末尾灰色显示');
+    } else if (updated && !updated.visible) {
+      message.warning('已保存，但类型与当前筛选不匹配，暂不显示');
     } else {
       message.success('资产已更新');
     }
@@ -276,18 +330,6 @@ export function FixedAssetsPage() {
             {IS_STATIC && <Tag color="green">浏览器本地存储</Tag>}
           </Space>
           <Space wrap>
-            <Space size={6}>
-              <Tooltip title="查看哪个时间点数据">
-                <span className="fa-field-label">快照时间</span>
-              </Tooltip>
-              <DatePicker
-                value={asOf ? dayjs(asOf) : undefined}
-                allowClear={false}
-                disabled={!view}
-                disabledDate={(current) => (view ? current.year() !== view.table.year : false)}
-                onChange={handleDateChange}
-              />
-            </Space>
             <Select
               style={{ width: 170 }}
               value={typeFilter}
@@ -379,7 +421,7 @@ export function FixedAssetsPage() {
               >
                 {chartOpen ? <UpOutlined /> : <DownOutlined />}
                 <span className="fa-chart-toggle-text">
-                  {view.table.year} 年每月折旧额柱状图
+                  {view.asOf.slice(0, 4)} 年每月折旧额柱状图
                 </span>
                 <span className="fa-chart-toggle-hint">
                   {chartOpen ? '收起图表' : '展开查看 1–12 月折旧额'}

@@ -3,10 +3,11 @@ import {
   SEED_ASSET_TYPES,
   SEED_ASSETS,
   buildView,
-  clampAsOf,
+  normalizeAsOf,
+  defaultStartMonth,
   isFullyDepreciated,
   pad2,
-  todayYMD,
+  todayYM,
   typeKey,
   validateAssetInput,
   validateTypeName,
@@ -122,6 +123,18 @@ function loadState(): StoredState {
   ) {
     throw new AppError(500, 'STORAGE_CORRUPT', '浏览器本地数据格式不正确');
   }
+  // 旧存档没有 startMonth，按「购买次月」补齐后落盘，避免每次加载重复扫描
+  let backfilled = false;
+  for (const table of state.tables) {
+    for (let i = 0; i < table.assets.length; i += 1) {
+      const asset = table.assets[i];
+      if (!asset.startMonth) {
+        table.assets[i] = { ...asset, startMonth: defaultStartMonth(asset.purchaseDate) };
+        backfilled = true;
+      }
+    }
+  }
+  if (backfilled) saveState(state);
   return state;
 }
 
@@ -232,7 +245,7 @@ function parseTableInput(body: { name?: string; year?: number }): { name: string
   }
   const year = Number(body.year);
   if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw new AppError(400, 'INVALID_YEAR', '统计年度须为 2000–2100 的整数');
+    throw new AppError(400, 'INVALID_YEAR', '默认年度须为 2000–2100 的整数');
   }
   return { name, year };
 }
@@ -255,7 +268,7 @@ export const staticApi: FixedAssetsApi = {
     let inherited: AssetInput[] = [];
     if (inherit) {
       const source = findTable(state, inherit);
-      const today = todayYMD();
+      const today = todayYM();
       inherited = source.assets
         .filter((asset) => !isFullyDepreciated(asset, today))
         .map(({ serial: _serial, ...rest }) => rest);
@@ -381,7 +394,7 @@ export const staticApi: FixedAssetsApi = {
     const buffer = await buildWorkbookBuffer(
       { name: table.name, year: table.year },
       table.assets,
-      clampAsOf(table.year, asOf),
+      normalizeAsOf(table.year, asOf),
     );
     const bytes = new Uint8Array(buffer.length);
     bytes.set(buffer);

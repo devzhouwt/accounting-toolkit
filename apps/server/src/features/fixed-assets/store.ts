@@ -3,10 +3,10 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   SEED_ASSET_TYPES,
-  defaultAsOf,
+  defaultStartMonth,
   isFullyDepreciated,
   pad2,
-  todayYMD,
+  todayYM,
   typeKey,
   type AssetInput,
   type AssetRecord,
@@ -19,18 +19,17 @@ import {
   exists,
   fileStamp,
   nowIso,
-  atomicWrite,
 } from '../../data-paths';
 import { ApiError, notFound } from '../../errors';
 import {
+  loadAssetFile,
   loadIndex,
   loadTypesFile,
+  saveAssetFile,
   saveIndex,
   saveTypesFile,
   type TableMeta,
 } from './model';
-import { buildWorkbookBuffer } from '@kbc/core/workbook';
-import { readAssetsFromFile } from './workbook';
 
 const BACKUP_KEEP = 20;
 
@@ -60,14 +59,18 @@ export async function getTable(id: string): Promise<TableMeta> {
 async function requireTableFile(id: string): Promise<string> {
   const file = tableFile(id);
   if (!(await exists(file))) {
-    throw new ApiError(500, 'FILE_CORRUPT', '表格文件缺失，请从备份恢复');
+    throw new ApiError(500, 'FILE_CORRUPT', '表格数据缺失，请从备份恢复');
   }
   return file;
 }
 
 export async function readAssets(id: string): Promise<AssetRecord[]> {
   const file = await requireTableFile(id);
-  return readAssetsFromFile(file);
+  const data = await loadAssetFile(file);
+  if (!data) throw new ApiError(500, 'FILE_CORRUPT', `表格数据无法解析：${id}`);
+  return data.assets.map((asset) =>
+    asset.startMonth ? asset : { ...asset, startMonth: defaultStartMonth(asset.purchaseDate) },
+  );
 }
 
 export async function backupTableFile(id: string): Promise<void> {
@@ -75,9 +78,9 @@ export async function backupTableFile(id: string): Promise<void> {
   if (!(await exists(file))) return;
   const dir = tableBackupDir(id);
   await fs.mkdir(dir, { recursive: true });
-  const dest = path.join(dir, `${fileStamp()}.xlsx`);
+  const dest = path.join(dir, `${fileStamp()}.json`);
   await fs.copyFile(file, dest);
-  const entries = (await fs.readdir(dir)).filter((f) => f.endsWith('.xlsx')).sort();
+  const entries = (await fs.readdir(dir)).filter((f) => f.endsWith('.json')).sort();
   const overflow = entries.length - BACKUP_KEEP;
   for (let i = 0; i < overflow; i += 1) {
     await fs.unlink(path.join(dir, entries[i]));
@@ -99,12 +102,10 @@ async function updateTableInIndex(
 export async function writeAssets(
   table: TableMeta,
   assets: AssetInput[],
-  asOf: string,
 ): Promise<TableMeta> {
   await backupTableFile(table.id);
   const normalized: AssetRecord[] = assets.map((a, i) => ({ ...a, serial: i + 1 }));
-  const buffer = await buildWorkbookBuffer({ name: table.name, year: table.year }, normalized, asOf);
-  await atomicWrite(tableFile(table.id), buffer);
+  await saveAssetFile(tableFile(table.id), normalized);
   return updateTableInIndex(table.id, (t) => ({ ...t, updatedAt: nowIso() }));
 }
 
@@ -222,7 +223,7 @@ export async function createTable(input: CreateTableInput): Promise<TableMeta> {
     const source = index.tables.find((t) => t.id === input.inheritFromTableId);
     if (!source) throw notFound('继承来源表格不存在');
     const sourceAssets = await readAssets(source.id);
-    const today = todayYMD();
+    const today = todayYM();
     inherited = sourceAssets
       .filter((asset) => !isFullyDepreciated(asset, today))
       .map(({ serial: _serial, ...rest }) => rest);
@@ -241,14 +242,11 @@ export async function createTable(input: CreateTableInput): Promise<TableMeta> {
     lastOpenedAt: now,
   };
 
-  const asOf = defaultAsOf(table.year);
-  const buffer = await buildWorkbookBuffer(
-    { name: table.name, year: table.year },
-    inherited.map((a, i) => ({ ...a, serial: i + 1 })),
-    asOf,
-  );
   await fs.mkdir(TABLES_DIR, { recursive: true });
-  await atomicWrite(tableFile(id), buffer);
+  await saveAssetFile(
+    tableFile(id),
+    inherited.map((a, i) => ({ ...a, serial: i + 1 })),
+  );
 
   index.tables.push(table);
   await saveIndex(index);

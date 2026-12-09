@@ -1,4 +1,13 @@
-import { isYMD } from './dates';
+import {
+  compareYM,
+  defaultStartMonth,
+  formatYM,
+  isYM,
+  monthOf,
+  parseYM,
+  parseYMD,
+  isYMD,
+} from './dates';
 import { UNCATEGORIZED, type AssetInput, type FieldError } from './types';
 
 type RawInput = Record<string, unknown>;
@@ -42,6 +51,18 @@ export function validateAssetInput(raw: RawInput): AssetValidation {
     errors.push({ code: 'INVALID_PURCHASE_DATE', message: '购买日期格式应为 YYYY-MM-DD' });
   }
 
+  const startMonth = asString(raw.startMonth) || defaultStartMonth(purchaseDate);
+  const purchase = parseYMD(purchaseDate);
+  const start = parseYM(startMonth);
+  if (!startMonth || !start) {
+    errors.push({ code: 'INVALID_START_MONTH', message: '折旧起始月格式应为 YYYY-MM' });
+  } else if (purchase && compareYM(start, monthOf(purchase)) < 0) {
+    errors.push({
+      code: 'START_MONTH_TOO_EARLY',
+      message: `折旧起始月不能早于购买日期所在月份（${formatYM(monthOf(purchase))}）`,
+    });
+  }
+
   const remark = typeof raw.remark === 'string' ? raw.remark.trim() : '';
   if (remark.length > 200) {
     errors.push({ code: 'INVALID_REMARK', message: '备注不能超过 200 字' });
@@ -58,6 +79,7 @@ export function validateAssetInput(raw: RawInput): AssetValidation {
       salvageRate,
       price: Math.round(price * 100) / 100,
       purchaseDate,
+      startMonth,
       remark,
     },
   };

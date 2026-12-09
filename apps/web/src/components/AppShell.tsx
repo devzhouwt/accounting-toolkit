@@ -32,7 +32,7 @@ export function AppShell() {
       <Content className="app-content">
         <Outlet />
       </Content>
-      <Footer className="app-footer">数据仅保存在本机 · 源模板永不修改</Footer>
+      <Footer className="app-footer">数据仅保存在本机 · 不会上传服务器</Footer>
     </Layout>
   );
 }
