@@ -2,6 +2,8 @@ export * from './types';
 export * from './dates';
 export * from './depreciation';
 export * from './validate';
+export * from './asset-patch';
+export * from './asset-delete';
 export * from './asset-types';
 export * from './errors';
 export * from './sheets';

@@ -18,7 +18,7 @@ interface FormValues {
 
 interface Props {
   open: boolean;
-  mode: 'add' | 'edit';
+  mode: 'add' | 'edit' | 'copy';
   asset?: AssetView | null;
   types: string[];
   onClose: () => void;
@@ -60,8 +60,10 @@ export function AssetFormModal({
     setTypeError(undefined);
     const purchase = asset ? dayjs(asset.purchaseDate) : dayjs();
     setPurchaseMonth(purchase.format('YYYY-MM'));
+    const name =
+      mode === 'copy' && asset ? `${asset.name.slice(0, 96)}（副本）` : asset?.name ?? '';
     form.setFieldsValue({
-      name: asset?.name ?? '',
+      name,
       assetType: asset?.assetType ? asset.assetType : undefined,
       lifeYears: asset?.lifeYears ?? 3,
       salvageRate: asset ? Math.round(asset.salvageRate * 10000) / 100 : 5,
@@ -136,9 +138,11 @@ export function AssetFormModal({
     <>
       <Modal
         title={
-          mode === 'add'
-            ? '添加资产'
-            : `修改资产${asset ? ` · #${asset.serial} ${asset.name}` : ''}`
+          mode === 'copy'
+            ? '复制并添加资产'
+            : mode === 'add'
+              ? '添加资产'
+              : `修改资产${asset ? ` · #${asset.serial} ${asset.name}` : ''}`
         }
         open={open}
         onCancel={onClose}
@@ -150,6 +154,14 @@ export function AssetFormModal({
         width={560}
       >
         {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
+        {mode === 'copy' && (
+          <Alert
+            type="info"
+            showIcon
+            message="已复制所选资产，保存后生成新资产；原资产不受影响。"
+            style={{ marginBottom: 12 }}
+          />
+        )}
         <Form form={form} layout="vertical" preserve={false} requiredMark="optional">
           <Form.Item
             name="name"

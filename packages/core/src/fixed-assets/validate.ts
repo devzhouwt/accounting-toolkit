@@ -16,18 +16,26 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+export interface AssetValidationOptions {
+  /** 导入历史数据时允许资产类型为空，归入“未分类” */
+  allowEmptyType?: boolean;
+}
+
 export type AssetValidation =
   | { ok: true; value: AssetInput }
   | { ok: false; errors: FieldError[] };
 
-export function validateAssetInput(raw: RawInput): AssetValidation {
+export function validateAssetInput(
+  raw: RawInput,
+  options: AssetValidationOptions = {},
+): AssetValidation {
   const errors: FieldError[] = [];
 
   const name = asString(raw.name);
   if (!name) errors.push({ code: 'INVALID_NAME', message: '固定资产名称必填' });
 
   const assetType = asString(raw.assetType);
-  if (!assetType) {
+  if (!assetType && !options.allowEmptyType) {
     errors.push({ code: 'ASSET_TYPE_REQUIRED', message: '请选择资产类型' });
   }
 

@@ -32,6 +32,17 @@ export function errorHandler(
   res: Response,
   _next: NextFunction,
 ): void {
+  if (
+    err &&
+    typeof err === 'object' &&
+    (err as { type?: string }).type === 'entity.too.large'
+  ) {
+    res.status(413).json({
+      code: 'IMPORT_FILE_TOO_LARGE',
+      message: 'Excel 文件不能超过 10MB',
+    });
+    return;
+  }
   if (err instanceof AppError) {
     res.status(err.status).json({
       code: err.code,

@@ -205,6 +205,41 @@ body {
   gap: 0 16px;
 }
 
+.type-uncategorized {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px dashed #e5e7eb;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.import-format {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.import-upload {
+  margin: 12px 0 4px;
+}
+
+.import-file {
+  margin: 8px 0 12px !important;
+}
+
+.import-issues {
+  max-height: 160px;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow: auto;
+  line-height: 1.6;
+}
+
 /* ---------- read-only grids ---------- */
 
 .grid-hint {
@@ -255,7 +290,7 @@ body {
   background: #efefef !important;
 }
 
-/* 点击序号整行高亮（Ctrl 多选） */
+/* 勾选复选框后整行高亮 */
 .grid-row-selected td {
   background: #e6f4ff !important;
   color: #262626;
@@ -265,14 +300,14 @@ body {
   background: #dbeafe !important;
 }
 
-.cell-row-select {
-  cursor: pointer;
+.cell-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.cell-row-select:hover,
-.grid-row-selected .cell-row-select {
-  color: #1677ff;
-  font-weight: 700;
+.cell-check .ant-checkbox-wrapper {
+  margin: 0;
 }
 
 .grid-row-title td {
@@ -369,11 +404,11 @@ body {
 }
 
 .cell-sticky-1 {
-  left: 44px;
+  left: 72px;
 }
 
 .cell-sticky-2 {
-  left: 164px;
+  left: 192px;
   border-right: 1px solid #eef1f5;
   box-shadow: 4px 0 6px -4px rgba(0, 0, 0, 0.12);
 }

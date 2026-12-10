@@ -11,6 +11,16 @@ const WEB_DIST = fileURLToPath(new URL('../../web/dist', import.meta.url));
 export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(
+    '/api/fixed-assets/tables/import',
+    express.raw({
+      type: [
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/octet-stream',
+      ],
+      limit: '10mb',
+    }),
+  );
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {

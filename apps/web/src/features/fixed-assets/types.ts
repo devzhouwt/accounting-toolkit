@@ -1,3 +1,5 @@
+import type { AssetPatch } from '@kbc/core';
+
 export interface FeatureCard {
   id: string;
   title: string;
@@ -15,6 +17,12 @@ export interface TableMeta {
   createdAt: string;
   updatedAt: string;
   lastOpenedAt: string;
+}
+
+export interface BackupEntry {
+  stamp: string;
+  createdAt: string;
+  assets: number;
 }
 
 export interface AssetView {
@@ -104,18 +112,71 @@ export interface TablePayload {
   inheritFromTableId?: string | null;
 }
 
+export interface ImportTablePayload {
+  name: string;
+  year: number;
+  file: Blob;
+}
+
+export interface ImportTableResult {
+  table: TableMeta;
+  imported: number;
+}
+
 export interface CreateTypeResult {
   name: string;
   types: string[];
+}
+
+export interface TypeUsage {
+  assets: number;
+  tables: number;
+}
+
+export interface AssetTypeSummary {
+  types: string[];
+  usage: Record<string, TypeUsage>;
+  uncategorized: TypeUsage;
+  hasUncategorized: boolean;
+}
+
+export interface RenameTypeResult {
+  oldName: string;
+  name: string;
+  assets: number;
+  tables: number;
+  summary: AssetTypeSummary;
+}
+
+export interface DeleteTypeResult {
+  removed: string;
+  replacement: string;
+  assets: number;
+  tables: number;
+  summary: AssetTypeSummary;
+}
+
+export interface BatchAssetsPayload {
+  serials: number[];
+  patch: AssetPatch;
+  expectedUpdatedAt?: string;
+}
+
+export interface DeleteAssetsPayload {
+  serials: number[];
+  expectedUpdatedAt?: string;
 }
 
 export interface FixedAssetsApi {
   features(): Promise<{ features: FeatureCard[] }>;
   tables(): Promise<{ tables: TableMeta[] }>;
   createTable(body: TablePayload): Promise<{ table: TableMeta }>;
+  importTable(body: ImportTablePayload): Promise<ImportTableResult>;
   renameTable(id: string, name: string): Promise<{ table: TableMeta }>;
   deleteTable(id: string): Promise<{ ok: boolean }>;
   openTable(id: string): Promise<{ table: TableMeta }>;
+  backups(id: string): Promise<{ backups: BackupEntry[] }>;
+  restoreBackup(id: string, stamp: string): Promise<{ table: TableMeta }>;
   view(id: string, asOf: string, assetType: string): Promise<ViewResponse>;
   addAsset(
     id: string,
@@ -130,7 +191,21 @@ export interface FixedAssetsApi {
     asOf: string,
     assetType: string,
   ): Promise<ViewResponse>;
-  deleteAsset(id: string, serial: number, asOf: string, assetType: string): Promise<ViewResponse>;
+  deleteAssets(
+    id: string,
+    body: DeleteAssetsPayload,
+    asOf: string,
+    assetType: string,
+  ): Promise<ViewResponse>;
+  batchUpdateAssets(
+    id: string,
+    body: BatchAssetsPayload,
+    asOf: string,
+    assetType: string,
+  ): Promise<ViewResponse>;
   createType(name: string): Promise<CreateTypeResult>;
+  typeSummary(): Promise<AssetTypeSummary>;
+  renameType(name: string, next: string): Promise<RenameTypeResult>;
+  deleteType(name: string, replacement?: string): Promise<DeleteTypeResult>;
   download(id: string, asOf: string): Promise<void>;
 }

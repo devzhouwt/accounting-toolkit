@@ -1,12 +1,22 @@
 import type {
   AssetPayload,
+  AssetTypeSummary,
+  BackupEntry,
+  BatchAssetsPayload,
   CreateTypeResult,
+  DeleteAssetsPayload,
+  DeleteTypeResult,
   FeatureCard,
   FixedAssetsApi,
+  ImportTablePayload,
+  ImportTableResult,
+  RenameTypeResult,
   TableMeta,
   TablePayload,
   ViewResponse,
 } from './types';
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export class ApiRequestError extends Error {
   constructor(
@@ -54,6 +64,18 @@ export const httpApi: FixedAssetsApi = {
       body: JSON.stringify(body),
     }),
 
+  importTable: (body: ImportTablePayload) => {
+    const params = new URLSearchParams({
+      name: body.name,
+      year: String(body.year),
+    });
+    return request<ImportTableResult>(`/api/fixed-assets/tables/import?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': XLSX_MIME },
+      body: body.file,
+    });
+  },
+
   renameTable: (id: string, name: string) =>
     request<{ table: TableMeta }>(`/api/fixed-assets/tables/${id}`, {
       method: 'PATCH',
@@ -65,6 +87,15 @@ export const httpApi: FixedAssetsApi = {
 
   openTable: (id: string) =>
     request<{ table: TableMeta }>(`/api/fixed-assets/tables/${id}/open`, { method: 'POST' }),
+
+  backups: (id: string) =>
+    request<{ backups: BackupEntry[] }>(`/api/fixed-assets/tables/${id}/backups`),
+
+  restoreBackup: (id: string, stamp: string) =>
+    request<{ table: TableMeta }>(
+      `/api/fixed-assets/tables/${id}/backups/${encodeURIComponent(stamp)}/restore`,
+      { method: 'POST' },
+    ),
 
   view: (id: string, asOf: string, assetType: string) =>
     request<ViewResponse>(`/api/fixed-assets/tables/${id}?${viewQuery(asOf, assetType)}`),
@@ -92,10 +123,28 @@ export const httpApi: FixedAssetsApi = {
       { method: 'PUT', body: JSON.stringify(body) },
     ),
 
-  deleteAsset: (id: string, serial: number, asOf: string, assetType: string) =>
-    request<ViewResponse>(
-      `/api/fixed-assets/tables/${id}/assets/${serial}?${viewQuery(asOf, assetType)}`,
+  deleteAssets: (id: string, body: DeleteAssetsPayload, asOf: string, assetType: string) => {
+    const params = new URLSearchParams({
+      asOf,
+      assetType,
+      serials: body.serials.join(','),
+    });
+    if (body.expectedUpdatedAt) params.set('expectedUpdatedAt', body.expectedUpdatedAt);
+    return request<ViewResponse>(
+      `/api/fixed-assets/tables/${id}/assets/batch?${params.toString()}`,
       { method: 'DELETE' },
+    );
+  },
+
+  batchUpdateAssets: (
+    id: string,
+    body: BatchAssetsPayload,
+    asOf: string,
+    assetType: string,
+  ) =>
+    request<ViewResponse>(
+      `/api/fixed-assets/tables/${id}/assets/batch?${viewQuery(asOf, assetType)}`,
+      { method: 'PUT', body: JSON.stringify(body) },
     ),
 
   createType: (name: string) =>
@@ -103,6 +152,23 @@ export const httpApi: FixedAssetsApi = {
       method: 'POST',
       body: JSON.stringify({ name }),
     }),
+
+  typeSummary: () =>
+    request<AssetTypeSummary>('/api/fixed-assets/asset-types'),
+
+  renameType: (name: string, next: string) =>
+    request<RenameTypeResult>(
+      `/api/fixed-assets/asset-types/${encodeURIComponent(name)}`,
+      { method: 'PATCH', body: JSON.stringify({ name: next }) },
+    ),
+
+  deleteType: (name: string, replacement?: string) => {
+    const params = replacement ? `?${new URLSearchParams({ replacement }).toString()}` : '';
+    return request<DeleteTypeResult>(
+      `/api/fixed-assets/asset-types/${encodeURIComponent(name)}${params}`,
+      { method: 'DELETE' },
+    );
+  },
 
   download: async (id: string, asOf: string) => {
     const url = `/api/fixed-assets/tables/${id}/download?asOf=${encodeURIComponent(asOf)}`;

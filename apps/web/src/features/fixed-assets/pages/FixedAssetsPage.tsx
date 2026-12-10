@@ -14,17 +14,37 @@ import {
   Statistic,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
-import { DownloadOutlined, DownOutlined, PlusOutlined, SettingOutlined, UpOutlined } from '@ant-design/icons';
+import {
+  CopyOutlined,
+  DownloadOutlined,
+  DownOutlined,
+  EditOutlined,
+  PlusOutlined,
+  SettingOutlined,
+  TagsOutlined,
+  UpOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useSearchParams } from 'react-router-dom';
-import { ALL_TYPES, UNCATEGORIZED, defaultAsOf } from '@kbc/core';
+import {
+  ALL_TYPES,
+  UNCATEGORIZED,
+  defaultAsOf,
+  typeKey,
+  type AssetPatch,
+} from '@kbc/core';
 import { api, IS_STATIC } from '../api';
 import type { AssetPayload, AssetView, TableMeta, ViewResponse } from '../types';
 import { AssetFormModal } from '../components/AssetFormModal';
-import { AssetPickerModal } from '../components/AssetPickerModal';
+import { AssetTypeManagerModal, type TypeChange } from '../components/AssetTypeManagerModal';
+import { BackupRestoreModal } from '../components/BackupRestoreModal';
+import { BatchEditModal } from '../components/BatchEditModal';
 import { DepreciationChart } from '../components/DepreciationChart';
+import { ImportTableModal } from '../components/ImportTableModal';
 import { ReadOnlyGrid } from '../components/ReadOnlyGrid';
 import { TableCreateModal } from '../components/TableCreateModal';
 import { TableManagerModal } from '../components/TableManagerModal';
@@ -45,13 +65,17 @@ export function FixedAssetsPage() {
   const [tabKey, setTabKey] = useState('detail');
   const [chartOpen, setChartOpen] = useState(false);
   const [cellEdit, setCellEdit] = useState<'asOf' | 'year' | null>(null);
+  const [selectedSerials, setSelectedSerials] = useState<number[]>([]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [backupTarget, setBackupTarget] = useState<TableMeta | null>(null);
+  const [typeManagerOpen, setTypeManagerOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [assetModalOpen, setAssetModalOpen] = useState(false);
-  const [assetModalMode, setAssetModalMode] = useState<'add' | 'edit'>('add');
+  const [assetModalMode, setAssetModalMode] = useState<'add' | 'edit' | 'copy'>('add');
   const [editingAsset, setEditingAsset] = useState<AssetView | null>(null);
-  const [pickerMode, setPickerMode] = useState<'edit' | 'delete' | null>(null);
 
   const applyView = useCallback(
     (next: ViewResponse) => {
@@ -60,6 +84,7 @@ export function FixedAssetsPage() {
       setAsOf(next.asOf);
       setTypeFilter(next.activeType);
       setCellEdit(null);
+      setSelectedSerials([]);
       setTables((prev) => {
         const exists = prev.some((t) => t.id === next.table.id);
         const merged = exists
@@ -189,6 +214,8 @@ export function FixedAssetsPage() {
       children: (
         <ReadOnlyGrid
           sheet={sheet}
+          selectedSerials={selectedSerials}
+          onSelectionChange={setSelectedSerials}
           editing={cellEdit}
           onEdit={setCellEdit}
           renderEditor={renderCellEditor}
@@ -197,7 +224,7 @@ export function FixedAssetsPage() {
     }));
     // renderCellEditor 依赖 asOf 与当前表格，随它们一起刷新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, cellEdit, asOf]);
+  }, [view, cellEdit, asOf, selectedSerials]);
 
   const handleTableChange = (id: string) => {
     const table = tables.find((t) => t.id === id);
@@ -212,29 +239,89 @@ export function FixedAssetsPage() {
     void loadView(tableId, asOf, value);
   };
 
+  const singleSelected =
+    selectedSerials.length === 1 && view
+      ? view.assets.find((asset) => asset.serial === selectedSerials[0]) ?? null
+      : null;
+
   const openAdd = () => {
     setEditingAsset(null);
     setAssetModalMode('add');
     setAssetModalOpen(true);
   };
 
-  const handlePickForEdit = async (asset: AssetView) => {
-    setEditingAsset(asset);
-    setAssetModalMode('edit');
-    setAssetModalOpen(true);
+  const handleAddClick = () => {
+    if (singleSelected) {
+      setEditingAsset(singleSelected);
+      setAssetModalMode('copy');
+      setAssetModalOpen(true);
+      return;
+    }
+    openAdd();
   };
 
-  const handleDeleteAsset = async (asset: AssetView) => {
-    if (!view || !asOf) return;
-    const next = await api.deleteAsset(view.table.id, asset.serial, asOf, typeFilter);
-    applyView(next);
-    message.success(`已删除：#${asset.serial} ${asset.name}`);
+  const handleEditSelected = () => {
+    if (selectedSerials.length === 1) {
+      if (singleSelected) {
+        setEditingAsset(singleSelected);
+        setAssetModalMode('edit');
+        setAssetModalOpen(true);
+      }
+      return;
+    }
+    setBatchOpen(true);
+  };
+
+  const handleDeleteSelected = () => {
+    if (!view || !asOf || selectedSerials.length === 0) return;
+    const targets = selectedSerials
+      .map((serial) => view.assets.find((asset) => asset.serial === serial))
+      .filter((asset): asset is AssetView => Boolean(asset));
+    if (targets.length === 0) return;
+    const summary = targets
+      .slice(0, 5)
+      .map((asset) => `#${asset.serial} ${asset.name}`)
+      .join('、');
+    modal.confirm({
+      title: `删除 ${targets.length} 条资产`,
+      content: (
+        <div>
+          <p style={{ marginBottom: 8 }}>
+            {summary}
+            {targets.length > 5 ? ` 等 ${targets.length} 条` : ''}
+          </p>
+          <Typography.Text type="secondary">
+            删除后不可撤销；序号会重新排列，删除前会自动备份；资产类型不会被删除。
+          </Typography.Text>
+        </div>
+      ),
+      okText: '确认删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          const next = await api.deleteAssets(
+            view.table.id,
+            {
+              serials: targets.map((asset) => asset.serial),
+              expectedUpdatedAt: view.table.updatedAt,
+            },
+            asOf,
+            typeFilter,
+          );
+          applyView(next);
+          message.success(`已删除 ${targets.length} 条资产`);
+        } catch (err) {
+          message.error((err as Error).message);
+        }
+      },
+    });
   };
 
   const handleSubmitAsset = async (payload: AssetPayload) => {
     if (!view || !asOf) return;
     const body = { ...payload, expectedUpdatedAt: view.table.updatedAt };
-    if (assetModalMode === 'add') {
+    if (assetModalMode !== 'edit') {
       const next = await api.addAsset(view.table.id, body, asOf, typeFilter);
       applyView(next);
       const added = next.assets[next.assets.length - 1];
@@ -243,7 +330,7 @@ export function FixedAssetsPage() {
       } else if (added && !added.visible) {
         message.warning('资产已保存，但类型与当前筛选不匹配，暂不显示');
       } else {
-        message.success('资产已添加');
+        message.success(assetModalMode === 'copy' ? '已复制并添加资产' : '资产已添加');
       }
       return;
     }
@@ -274,6 +361,69 @@ export function FixedAssetsPage() {
     return result;
   };
 
+  const handleBatchEdit = async (patch: AssetPatch) => {
+    if (!view || !asOf) return;
+    const serials = [...selectedSerials];
+    const next = await api.batchUpdateAssets(
+      view.table.id,
+      { serials, patch, expectedUpdatedAt: view.table.updatedAt },
+      asOf,
+      typeFilter,
+    );
+    applyView(next);
+    setBatchOpen(false);
+    const updated = serials
+      .map((serial) => next.assets.find((asset) => asset.serial === serial))
+      .filter((asset): asset is AssetView => Boolean(asset));
+    const pending = updated.filter((asset) => !asset.purchased).length;
+    const hidden = updated.filter((asset) => asset.purchased && !asset.visible).length;
+    if (pending > 0) {
+      message.warning(
+        `已修改 ${serials.length} 条资产；其中 ${pending} 条尚未采购，已置于表格末尾灰色显示`,
+      );
+    } else if (hidden > 0) {
+      message.warning(
+        `已修改 ${serials.length} 条资产；其中 ${hidden} 条与当前类型筛选不匹配，暂不显示`,
+      );
+    } else {
+      message.success(`已修改 ${serials.length} 条资产`);
+    }
+  };
+
+  const handleTypeManagerChanged = async (change: TypeChange) => {
+    if (!view || !asOf) return;
+    let nextFilter = typeFilter;
+    if (
+      change.kind === 'rename' &&
+      change.from &&
+      typeFilter !== ALL_TYPES &&
+      typeFilter !== UNCATEGORIZED &&
+      typeKey(typeFilter) === typeKey(change.from)
+    ) {
+      nextFilter = change.to ?? typeFilter;
+    } else if (
+      change.kind === 'delete' &&
+      change.from &&
+      typeFilter !== ALL_TYPES &&
+      typeFilter !== UNCATEGORIZED &&
+      typeKey(typeFilter) === typeKey(change.from)
+    ) {
+      nextFilter = ALL_TYPES;
+    }
+    try {
+      const next = await api.view(view.table.id, asOf, nextFilter);
+      if (change.kind === 'create') {
+        // 新建类型不影响资产，保留当前勾选
+        setView(next);
+        setTypeFilter(next.activeType);
+      } else {
+        applyView(next);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   const handleDownload = async () => {
     if (!view || !asOf) return;
     setDownloading(true);
@@ -290,6 +440,7 @@ export function FixedAssetsPage() {
   const handleOpenTable = async (table: TableMeta) => {
     setManagerOpen(false);
     setCreateOpen(false);
+    setImportOpen(false);
     await loadView(table.id, defaultAsOf(table.year), ALL_TYPES, true);
   };
 
@@ -321,6 +472,14 @@ export function FixedAssetsPage() {
     }
   };
 
+  const handleBackupRestored = async (restored: TableMeta) => {
+    await refreshTables();
+    if (view && restored.id === view.table.id) {
+      const refreshed = await api.view(restored.id, asOf ?? '', typeFilter);
+      applyView(refreshed);
+    }
+  };
+
   return (
     <div className="fa-page">
       <Card size="small" className="fa-toolbar">
@@ -339,8 +498,14 @@ export function FixedAssetsPage() {
             <Button icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
               新建表格
             </Button>
+            <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
+              导入 Excel
+            </Button>
             <Button icon={<SettingOutlined />} onClick={() => setManagerOpen(true)}>
               管理表格
+            </Button>
+            <Button icon={<TagsOutlined />} onClick={() => setTypeManagerOpen(true)}>
+              管理资产类型
             </Button>
             {IS_STATIC && <Tag color="green">浏览器本地存储</Tag>}
           </Space>
@@ -440,13 +605,40 @@ export function FixedAssetsPage() {
                       options={typeOptions}
                       onChange={handleTypeChange}
                     />
-                    <Button icon={<PlusOutlined />} onClick={openAdd}>
-                      添加资产
+                    <Button
+                      icon={singleSelected ? <CopyOutlined /> : <PlusOutlined />}
+                      onClick={handleAddClick}
+                    >
+                      {singleSelected ? '复制并添加' : '添加资产'}
                     </Button>
-                    <Button onClick={() => setPickerMode('edit')}>修改资产</Button>
-                    <Button danger onClick={() => setPickerMode('delete')}>
-                      删除资产
-                    </Button>
+                    <Tooltip
+                      title={
+                        selectedSerials.length ? undefined : '请先在表格首列勾选资产'
+                      }
+                    >
+                      <Button
+                        icon={<EditOutlined />}
+                        disabled={selectedSerials.length === 0}
+                        onClick={handleEditSelected}
+                      >
+                        修改资产
+                        {selectedSerials.length > 1 ? `（${selectedSerials.length}）` : ''}
+                      </Button>
+                    </Tooltip>
+                    <Tooltip
+                      title={
+                        selectedSerials.length ? undefined : '请先在表格首列勾选资产'
+                      }
+                    >
+                      <Button
+                        danger
+                        disabled={selectedSerials.length === 0}
+                        onClick={handleDeleteSelected}
+                      >
+                        删除资产
+                        {selectedSerials.length > 1 ? `（${selectedSerials.length}）` : ''}
+                      </Button>
+                    </Tooltip>
                     <Button
                       type="primary"
                       icon={<DownloadOutlined />}
@@ -489,19 +681,19 @@ export function FixedAssetsPage() {
         onCreateType={handleCreateType}
       />
 
-      <AssetPickerModal
-        open={pickerMode !== null}
-        mode={pickerMode ?? 'edit'}
-        assets={view?.assets ?? []}
-        onCancel={() => setPickerMode(null)}
-        onConfirm={pickerMode === 'delete' ? handleDeleteAsset : handlePickForEdit}
-      />
-
       <TableCreateModal
         open={createOpen}
         tables={tables}
         onClose={() => setCreateOpen(false)}
         onCreated={(table) => void handleOpenTable(table)}
+        onChanged={refreshTables}
+      />
+
+      <ImportTableModal
+        open={importOpen}
+        tables={tables}
+        onClose={() => setImportOpen(false)}
+        onImported={(table) => void handleOpenTable(table)}
         onChanged={refreshTables}
       />
 
@@ -511,7 +703,29 @@ export function FixedAssetsPage() {
         activeId={tableId}
         onClose={() => setManagerOpen(false)}
         onSelect={(table) => void handleOpenTable(table)}
+        onOpenBackups={(table) => setBackupTarget(table)}
         onChanged={handleManagerChanged}
+      />
+
+      <BackupRestoreModal
+        open={backupTarget !== null}
+        table={backupTarget}
+        onClose={() => setBackupTarget(null)}
+        onRestored={handleBackupRestored}
+      />
+
+      <AssetTypeManagerModal
+        open={typeManagerOpen}
+        onClose={() => setTypeManagerOpen(false)}
+        onChanged={handleTypeManagerChanged}
+      />
+
+      <BatchEditModal
+        open={batchOpen}
+        count={selectedSerials.length}
+        types={view?.availableTypes ?? []}
+        onClose={() => setBatchOpen(false)}
+        onConfirm={handleBatchEdit}
       />
     </div>
   );

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { message } from 'antd';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { Checkbox, message } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
 import type { GridCell, SheetGrid } from '../types';
 
@@ -7,22 +7,30 @@ type CellEdit = NonNullable<GridCell['edit']>;
 
 interface Props {
   sheet: SheetGrid;
+  selectedSerials: number[];
+  onSelectionChange: (serials: number[]) => void;
   editing?: CellEdit | null;
   onEdit?: (kind: CellEdit) => void;
   renderEditor?: (kind: CellEdit) => ReactNode;
 }
 
-const DETAIL_WIDTHS = [44, 120, 96, 64, 64, 96, 88, 92, 88, 88, 92, 96, 96, 120, 20, 56, 92];
+const DETAIL_WIDTHS = [72, 120, 96, 64, 64, 96, 88, 92, 88, 88, 92, 96, 96, 120, 20, 56, 92];
 const MONTHLY_WIDTHS = [
-  44, 120, 96, 88, 92, 88,
+  72, 120, 96, 88, 92, 88,
   ...Array.from({ length: 12 }, () => [36, 76]).flat(),
 ];
 
 const FROZEN_EDGE_SHADOW = '4px 0 6px -4px rgba(0, 0, 0, 0.12)';
 
-export function ReadOnlyGrid({ sheet, editing, onEdit, renderEditor }: Props) {
+export function ReadOnlyGrid({
+  sheet,
+  selectedSerials,
+  onSelectionChange,
+  editing,
+  onEdit,
+  renderEditor,
+}: Props) {
   const [messageApi, contextHolder] = message.useMessage();
-  const [selectedSerials, setSelectedSerials] = useState<number[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,26 +47,30 @@ export function ReadOnlyGrid({ sheet, editing, onEdit, renderEditor }: Props) {
     return () => document.removeEventListener('copy', onCopy);
   }, [messageApi]);
 
-  // 点击序号以外的地方取消整行高亮
-  useEffect(() => {
-    const onDocumentClick = (event: MouseEvent) => {
-      const target = event.target;
-      const insideSerial =
-        target instanceof Element && target.closest('[data-row-select="true"]');
-      if (insideSerial) return;
-      setSelectedSerials((prev) => (prev.length ? [] : prev));
-    };
-    document.addEventListener('click', onDocumentClick);
-    return () => document.removeEventListener('click', onDocumentClick);
-  }, []);
+  const sheetSerials = sheet.rows
+    .map((row) => row.serial)
+    .filter((serial): serial is number => serial !== undefined);
+  const selectedInSheet = sheetSerials.filter((serial) => selectedSerials.includes(serial));
+  const allSelected = sheetSerials.length > 0 && selectedInSheet.length === sheetSerials.length;
+  const partiallySelected = selectedInSheet.length > 0 && !allSelected;
 
-  const toggleRow = (serial: number, withCtrl: boolean) => {
-    setSelectedSerials((prev) => {
-      if (!withCtrl) return [serial];
-      return prev.includes(serial)
-        ? prev.filter((value) => value !== serial)
-        : [...prev, serial];
-    });
+  const toggleRow = (serial: number) => {
+    onSelectionChange(
+      selectedSerials.includes(serial)
+        ? selectedSerials.filter((value) => value !== serial)
+        : [...selectedSerials, serial],
+    );
+  };
+
+  const toggleAll = () => {
+    if (allSelected) {
+      onSelectionChange(selectedSerials.filter((serial) => !sheetSerials.includes(serial)));
+    } else {
+      onSelectionChange([
+        ...selectedSerials,
+        ...sheetSerials.filter((serial) => !selectedSerials.includes(serial)),
+      ]);
+    }
   };
 
   const tableClass = sheet.name === '每月折旧额' ? 'sheet-grid sheet-monthly' : 'sheet-grid sheet-detail';
@@ -89,7 +101,7 @@ export function ReadOnlyGrid({ sheet, editing, onEdit, renderEditor }: Props) {
     <div>
       {contextHolder}
       <div className="grid-hint">
-        用鼠标选择单元格文本后按 Ctrl+C 复制；整行整列选择后粘贴到 Excel 会自动分列
+        用鼠标选择单元格文本后按 Ctrl+C 复制；整行整列选择后粘贴到 Excel 会自动分列；勾选首列复选框后点击「修改资产」或「删除资产」可批量操作，选中单条时可复制并添加
         {hasInlineEditor && '；点击蓝底带铅笔图标的时间单元格可切换期间'}
       </div>
       <div className="grid-scroll" ref={scrollRef}>
@@ -127,14 +139,14 @@ export function ReadOnlyGrid({ sheet, editing, onEdit, renderEditor }: Props) {
                       (row.kind === 'data' || row.kind === 'header' || row.kind === 'summary');
                     const frozenSummary = summaryEnd > 0 && c < summaryEnd;
                     const frozenEnd = frozenSummary && c + span === summaryEnd;
-                    const isSerialPicker = row.kind === 'data' && row.serial !== undefined && c === 0;
+                    const isSerialCell = row.kind === 'data' && row.serial !== undefined && c === 0;
+                    const isHeaderPicker = row.kind === 'header' && c === 0 && sheetSerials.length > 0;
                     const classes = [
                       cell.b ? 'cell-strong' : '',
                       cell.accent ? 'cell-accent' : '',
                       cell.edit ? 'cell-editable' : '',
                       cell.muted ? 'cell-muted' : '',
                       cell.aux ? 'cell-aux' : '',
-                      isSerialPicker ? 'cell-row-select' : '',
                       sticky ? `cell-sticky cell-sticky-${c}` : '',
                     ]
                       .filter(Boolean)
@@ -158,24 +170,17 @@ export function ReadOnlyGrid({ sheet, editing, onEdit, renderEditor }: Props) {
                         colSpan={span}
                         className={classes}
                         style={style}
-                        data-row-select={isSerialPicker ? 'true' : undefined}
-                        role={editable ? 'button' : isSerialPicker ? 'button' : undefined}
-                        tabIndex={editable || isSerialPicker ? 0 : undefined}
+                        role={editable ? 'button' : undefined}
+                        tabIndex={editable ? 0 : undefined}
                         title={
                           editable
                             ? editable === 'asOf'
                               ? '点击选择快照月份'
                               : '点击选择年份'
-                            : isSerialPicker
-                              ? '点击选中整行（按住 Ctrl 可多选）'
-                              : undefined
+                            : undefined
                         }
                         onClick={
-                          isSerialPicker
-                            ? (event) => toggleRow(row.serial!, event.ctrlKey)
-                            : editable && !isEditing
-                              ? () => onEdit?.(editable)
-                              : undefined
+                          editable && !isEditing ? () => onEdit?.(editable) : undefined
                         }
                         onKeyDown={
                           editable
@@ -185,21 +190,35 @@ export function ReadOnlyGrid({ sheet, editing, onEdit, renderEditor }: Props) {
                                   onEdit?.(editable);
                                 }
                               }
-                            : isSerialPicker
-                              ? (event) => {
-                                  if (event.key === 'Enter' || event.key === ' ') {
-                                    event.preventDefault();
-                                    toggleRow(row.serial!, event.ctrlKey);
-                                  }
-                                }
-                              : undefined
+                            : undefined
                         }
                       >
                         {isEditing && renderEditor ? (
                           renderEditor(editable!)
                         ) : (
                           <>
-                            {cell.t}
+                            {isHeaderPicker && (
+                              <span className="cell-check">
+                                <Checkbox
+                                  checked={allSelected}
+                                  indeterminate={partiallySelected}
+                                  onChange={toggleAll}
+                                  title="全选 / 取消全选当前表"
+                                />
+                                <span>{cell.t}</span>
+                              </span>
+                            )}
+                            {isSerialCell && (
+                              <span className="cell-check">
+                                <Checkbox
+                                  checked={selected}
+                                  onChange={() => toggleRow(row.serial!)}
+                                  title="勾选后可批量修改资产类型"
+                                />
+                                <span>{cell.t}</span>
+                              </span>
+                            )}
+                            {!isHeaderPicker && !isSerialCell && cell.t}
                             {editable ? (
                               <EditOutlined className="cell-edit-icon" aria-hidden />
                             ) : null}

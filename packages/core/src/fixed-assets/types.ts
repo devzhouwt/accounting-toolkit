@@ -16,6 +16,17 @@ export interface AssetRecord extends AssetInput {
   serial: number;
 }
 
+/** 批量修改时允许出现的字段；undefined 表示保持原值 */
+export interface AssetPatch {
+  assetType?: string;
+  lifeYears?: number;
+  salvageRate?: number;
+  price?: number;
+  purchaseDate?: string;
+  startMonth?: string;
+  remark?: string;
+}
+
 export interface AssetComputed {
   salvage: number;
   depreciable: number;

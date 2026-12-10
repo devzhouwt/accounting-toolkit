@@ -2,20 +2,29 @@ import {
   AppError,
   SEED_ASSET_TYPES,
   SEED_ASSETS,
+  UNCATEGORIZED,
   buildView,
   normalizeAsOf,
   defaultStartMonth,
+  deleteAssetsBySerials,
   isFullyDepreciated,
   pad2,
+  patchChangesAsset,
+  retypeAssets,
+  summarizeAssetTypes,
   todayYM,
   typeKey,
   validateAssetInput,
+  validateAssetPatch,
+  validatePatchedAsset,
   validateTypeName,
   type AssetInput,
   type AssetRecord,
+  type AssetTypeSummary,
   type ViewResponse,
 } from '@kbc/core';
 import type { FeatureCard, FixedAssetsApi, TableMeta } from './types';
+import { listBackups, readBackupAssets, snapshotAssets } from './backups-static';
 
 const STORAGE_KEY = 'kbc:fixed-assets:v1';
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -200,6 +209,19 @@ function typeExistsIn(state: StoredState, name: string): boolean {
   );
 }
 
+function typeSummaryOf(state: StoredState): AssetTypeSummary & { hasUncategorized: boolean } {
+  const summary = summarizeAssetTypes(libraryNames(state), state.tables);
+  return { ...summary, hasUncategorized: summary.uncategorized.assets > 0 };
+}
+
+function dedupeTypes(types: TypeEntry[]): TypeEntry[] {
+  const result: TypeEntry[] = [];
+  for (const entry of types) {
+    if (!result.some((item) => typeKey(item.name) === typeKey(entry.name))) result.push(entry);
+  }
+  return result;
+}
+
 function ensureTypeInLibraryIn(state: StoredState, name: string): void {
   if (state.types.some((t) => typeKey(t.name) === typeKey(name))) return;
   state.types.push({ name, createdAt: nowIso() });
@@ -295,6 +317,40 @@ export const staticApi: FixedAssetsApi = {
     return { table: metaOf(table) };
   },
 
+  importTable: async (body) => {
+    const { name, year } = parseTableInput(body);
+    const { parseAssetsWorkbook } = await import('@kbc/core/import');
+    const parsed = await parseAssetsWorkbook(await body.file.arrayBuffer());
+    if (parsed.issues.length > 0) {
+      const summary = parsed.issues
+        .slice(0, 3)
+        .map((issue) => (issue.row > 0 ? `第 ${issue.row} 行：${issue.message}` : issue.message))
+        .join('；');
+      throw new AppError(400, 'IMPORT_INVALID', `Excel 数据校验失败：${summary}`);
+    }
+    const state = loadState();
+    if (state.tables.some((table) => table.name.trim() === name)) {
+      throw new AppError(409, 'TABLE_NAME_DUPLICATE', `已存在同名表格「${name}」`);
+    }
+    const now = nowIso();
+    const table: StoredTable = {
+      id: newTableId(state.tables),
+      name,
+      year,
+      sourceTableId: null,
+      createdAt: now,
+      updatedAt: now,
+      lastOpenedAt: now,
+      assets: parsed.assets.map((asset, index) => ({ ...asset, serial: index + 1 })),
+    };
+    for (const asset of parsed.assets) {
+      if (asset.assetType) ensureTypeInLibraryIn(state, asset.assetType);
+    }
+    state.tables.push(table);
+    saveState(state);
+    return { table: metaOf(table), imported: parsed.assets.length };
+  },
+
   renameTable: async (id, name) => {
     const trimmed = name.trim();
     if (!trimmed || trimmed.length > 50) {
@@ -313,7 +369,8 @@ export const staticApi: FixedAssetsApi = {
 
   deleteTable: async (id) => {
     const state = loadState();
-    findTable(state, id);
+    const table = findTable(state, id);
+    await snapshotAssets(table.id, table.assets);
     state.tables = state.tables.filter((t) => t.id !== id);
     saveState(state);
     return { ok: true };
@@ -323,6 +380,26 @@ export const staticApi: FixedAssetsApi = {
     const state = loadState();
     const table = findTable(state, id);
     table.lastOpenedAt = nowIso();
+    saveState(state);
+    return { table: metaOf(table) };
+  },
+
+  backups: async (id) => {
+    const state = loadState();
+    findTable(state, id);
+    return { backups: await listBackups(id) };
+  },
+
+  restoreBackup: async (id, stamp) => {
+    const state = loadState();
+    const table = findTable(state, id);
+    const snapshot = await readBackupAssets(table.id, stamp);
+    if (!snapshot) {
+      throw new AppError(404, 'NOT_FOUND', '备份不存在');
+    }
+    await snapshotAssets(table.id, table.assets);
+    table.assets = snapshot.map((asset, index) => ({ ...asset, serial: index + 1 }));
+    table.updatedAt = nowIso();
     saveState(state);
     return { table: metaOf(table) };
   },
@@ -342,6 +419,7 @@ export const staticApi: FixedAssetsApi = {
       throw new AppError(400, 'ASSET_TYPE_NOT_FOUND', '资产类型不存在，请先新建该类型');
     }
     ensureTypeInLibraryIn(state, asset.assetType);
+    await snapshotAssets(table.id, table.assets);
     table.assets.push({ ...asset, serial: table.assets.length + 1 });
     table.updatedAt = nowIso();
     saveState(state);
@@ -359,23 +437,106 @@ export const staticApi: FixedAssetsApi = {
     ensureTypeInLibraryIn(state, asset.assetType);
     const index = table.assets.findIndex((item) => item.serial === serial);
     if (index < 0) throw new AppError(404, 'ASSET_NOT_FOUND', '资产不存在');
+    await snapshotAssets(table.id, table.assets);
     table.assets[index] = { ...asset, serial };
     table.updatedAt = nowIso();
     saveState(state);
     return buildViewFor(state, table, asOf, assetType);
   },
 
-  deleteAsset: async (id, serial, asOf, assetType) => {
+  deleteAssets: async (id, body, asOf, typeFilter) => {
     const state = loadState();
     const table = findTable(state, id);
-    const next = table.assets.filter((item) => item.serial !== serial);
-    if (next.length === table.assets.length) {
-      throw new AppError(404, 'ASSET_NOT_FOUND', '资产不存在');
+    checkVersion(table, body.expectedUpdatedAt);
+    const serials = body.serials;
+    if (!Array.isArray(serials) || serials.length === 0 || serials.length > 3000) {
+      throw new AppError(400, 'INVALID_SERIALS', '请选择要删除的资产');
     }
-    table.assets = next.map((asset, index) => ({ ...asset, serial: index + 1 }));
+    if (
+      serials.some((value) => !Number.isInteger(value) || value <= 0) ||
+      new Set(serials).size !== serials.length
+    ) {
+      throw new AppError(400, 'INVALID_SERIALS', '资产序号不合法');
+    }
+    const { assets: next, missing } = deleteAssetsBySerials(table.assets, serials);
+    if (missing.length > 0) {
+      throw new AppError(404, 'ASSET_NOT_FOUND', `资产不存在：${missing.join('、')}`);
+    }
+    await snapshotAssets(table.id, table.assets);
+    table.assets = next;
     table.updatedAt = nowIso();
     saveState(state);
-    return buildViewFor(state, table, asOf, assetType);
+    return buildViewFor(state, table, asOf, typeFilter);
+  },
+
+  batchUpdateAssets: async (id, body, asOf, typeFilter) => {
+    const state = loadState();
+    const table = findTable(state, id);
+    checkVersion(table, body.expectedUpdatedAt);
+    const serials = body.serials;
+    if (!Array.isArray(serials) || serials.length === 0 || serials.length > 3000) {
+      throw new AppError(400, 'INVALID_SERIALS', '请选择要修改的资产');
+    }
+    if (
+      serials.some((value) => !Number.isInteger(value) || value <= 0) ||
+      new Set(serials).size !== serials.length
+    ) {
+      throw new AppError(400, 'INVALID_SERIALS', '资产序号不合法');
+    }
+
+    if (!body.patch || typeof body.patch !== 'object' || Array.isArray(body.patch)) {
+      throw new AppError(400, 'ASSET_PATCH_EMPTY', '请至少填写一个要修改的字段');
+    }
+    const validation = validateAssetPatch(body.patch as unknown as Record<string, unknown>);
+    if (!validation.ok) {
+      throw new AppError(
+        400,
+        validation.errors[0].code,
+        validation.errors.map((error) => error.message).join('；'),
+      );
+    }
+    const patch = validation.value;
+    if (patch.assetType) {
+      if (!typeExistsIn(state, patch.assetType)) {
+        throw new AppError(400, 'ASSET_TYPE_NOT_FOUND', '资产类型不存在');
+      }
+      ensureTypeInLibraryIn(state, patch.assetType);
+    }
+
+    const selected = new Set(serials);
+    const missing = serials.filter(
+      (serial) => !table.assets.some((asset) => asset.serial === serial),
+    );
+    if (missing.length > 0) {
+      throw new AppError(404, 'ASSET_NOT_FOUND', `资产不存在：${missing.join('、')}`);
+    }
+
+    let changed = false;
+    const errors: string[] = [];
+    const next = table.assets.map((asset) => {
+      if (!selected.has(asset.serial)) return asset;
+      const patched = validatePatchedAsset(asset, patch);
+      if (!patched.ok) {
+        errors.push(`#${asset.serial}：${patched.errors[0].message}`);
+        return asset;
+      }
+      if (patchChangesAsset(asset, patch)) changed = true;
+      return patched.value;
+    });
+    if (errors.length > 0) {
+      throw new AppError(
+        400,
+        'BATCH_UPDATE_INVALID',
+        `批量修改校验失败：${errors.join('；')}`,
+      );
+    }
+    if (changed) {
+      await snapshotAssets(table.id, table.assets);
+      table.assets = next;
+      table.updatedAt = nowIso();
+      saveState(state);
+    }
+    return buildViewFor(state, table, asOf, typeFilter);
   },
 
   createType: async (name) => {
@@ -391,6 +552,122 @@ export const staticApi: FixedAssetsApi = {
     state.types.push({ name: value, createdAt: nowIso() });
     saveState(state);
     return { name: value, types: unionTypeNames(libraryNames(state), usedNames(state)) };
+  },
+
+  typeSummary: async () => {
+    const state = loadState();
+    return typeSummaryOf(state);
+  },
+
+  renameType: async (name, next) => {
+    const validation = validateTypeName(next);
+    if (!validation.ok) {
+      throw new AppError(400, validation.errors[0].code, validation.errors[0].message);
+    }
+    const state = loadState();
+    const before = typeSummaryOf(state);
+    const oldName = before.types.find((type) => typeKey(type) === typeKey(name));
+    if (!oldName) throw new AppError(404, 'ASSET_TYPE_NOT_FOUND', '资产类型不存在');
+    if (
+      before.types.some(
+        (type) =>
+          typeKey(type) === typeKey(validation.value) && typeKey(type) !== typeKey(oldName),
+      )
+    ) {
+      throw new AppError(409, 'ASSET_TYPE_DUPLICATE', '该资产类型已存在');
+    }
+
+    let assetsChanged = 0;
+    let tablesChanged = 0;
+    for (const table of state.tables) {
+      const { assets, changed } = retypeAssets(table.assets, oldName, validation.value);
+      if (changed > 0) {
+        await snapshotAssets(table.id, table.assets);
+        table.assets = assets;
+        table.updatedAt = nowIso();
+        assetsChanged += changed;
+        tablesChanged += 1;
+      }
+    }
+
+    let found = false;
+    for (const entry of state.types) {
+      if (typeKey(entry.name) === typeKey(oldName)) {
+        entry.name = validation.value;
+        found = true;
+      }
+    }
+    state.types = dedupeTypes(state.types);
+    if (!found) state.types.push({ name: validation.value, createdAt: nowIso() });
+    saveState(state);
+
+    return {
+      oldName,
+      name: validation.value,
+      assets: assetsChanged,
+      tables: tablesChanged,
+      summary: typeSummaryOf(state),
+    };
+  },
+
+  deleteType: async (name, replacement) => {
+    const state = loadState();
+    const before = typeSummaryOf(state);
+    const removed = before.types.find((type) => typeKey(type) === typeKey(name));
+    if (!removed) throw new AppError(404, 'ASSET_TYPE_NOT_FOUND', '资产类型不存在');
+
+    const usage = before.usage[removed]?.assets ?? 0;
+    if (usage > 0 && !replacement) {
+      throw new AppError(
+        409,
+        'ASSET_TYPE_IN_USE',
+        `该类型正被 ${usage} 条资产使用，请选择替换类型`,
+      );
+    }
+
+    let target = '';
+    if (usage > 0) {
+      if (replacement === UNCATEGORIZED) {
+        target = '';
+      } else {
+        const validation = validateTypeName(replacement);
+        if (!validation.ok) {
+          throw new AppError(400, validation.errors[0].code, validation.errors[0].message);
+        }
+        const canonical = before.types.find(
+          (type) =>
+            typeKey(type) === typeKey(validation.value) &&
+            typeKey(type) !== typeKey(removed),
+        );
+        if (!canonical) {
+          throw new AppError(400, 'INVALID_REPLACEMENT', '替换类型不存在');
+        }
+        target = canonical;
+      }
+    }
+
+    let assetsChanged = 0;
+    let tablesChanged = 0;
+    for (const table of state.tables) {
+      const { assets, changed } = retypeAssets(table.assets, removed, target);
+      if (changed > 0) {
+        await snapshotAssets(table.id, table.assets);
+        table.assets = assets;
+        table.updatedAt = nowIso();
+        assetsChanged += changed;
+        tablesChanged += 1;
+      }
+    }
+    state.types = state.types.filter((entry) => typeKey(entry.name) !== typeKey(removed));
+    saveState(state);
+
+    return {
+      removed,
+      replacement: target,
+      assets: assetsChanged,
+      tables: tablesChanged,
+      summary: typeSummaryOf(state),
+    };
   },
 
   download: async (id, asOf) => {

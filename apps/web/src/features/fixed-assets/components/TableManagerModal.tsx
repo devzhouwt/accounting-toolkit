@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Alert, Button, Input, List, Modal, Popconfirm, Space, Tag } from 'antd';
-import { DeleteOutlined, EditOutlined, FolderOpenOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, FolderOpenOutlined, HistoryOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api } from '../api';
 import type { TableMeta } from '../types';
@@ -11,6 +11,7 @@ interface Props {
   activeId?: string;
   onClose: () => void;
   onSelect: (table: TableMeta) => void;
+  onOpenBackups: (table: TableMeta) => void;
   onChanged: () => Promise<void>;
 }
 
@@ -18,7 +19,15 @@ function formatTime(iso: string): string {
   return dayjs(iso).format('YYYY-MM-DD HH:mm');
 }
 
-export function TableManagerModal({ open, tables, activeId, onClose, onSelect, onChanged }: Props) {
+export function TableManagerModal({
+  open,
+  tables,
+  activeId,
+  onClose,
+  onSelect,
+  onOpenBackups,
+  onChanged,
+}: Props) {
   const { message } = AntApp.useApp();
   const [renameTarget, setRenameTarget] = useState<TableMeta | null>(null);
   const [renameName, setRenameName] = useState('');
@@ -105,10 +114,19 @@ export function TableManagerModal({ open, tables, activeId, onClose, onSelect, o
                 >
                   重命名
                 </Button>,
+                <Button
+                  key="backups"
+                  type="link"
+                  size="small"
+                  icon={<HistoryOutlined />}
+                  onClick={() => onOpenBackups(table)}
+                >
+                  备份
+                </Button>,
                 <Popconfirm
                   key="delete"
                   title={`删除「${table.name}」？`}
-                  description="表格及其资产将被删除（本地模式会保留 Excel 备份），不可撤销。"
+                  description="表格及其资产将被删除，删除前会自动备份当前数据，不可撤销。"
                   okText="确认删除"
                   cancelText="取消"
                   okButtonProps={{ danger: true }}

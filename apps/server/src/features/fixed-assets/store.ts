@@ -3,13 +3,21 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   SEED_ASSET_TYPES,
+  UNCATEGORIZED,
   defaultStartMonth,
+  deleteAssetsBySerials,
   isFullyDepreciated,
   pad2,
+  patchChangesAsset,
+  retypeAssets,
+  summarizeAssetTypes,
   todayYM,
   typeKey,
+  validatePatchedAsset,
   type AssetInput,
+  type AssetPatch,
   type AssetRecord,
+  type AssetTypeSummary,
 } from '@kbc/core';
 import {
   TYPES_FILE,
@@ -33,6 +41,7 @@ import {
 import { readLegacyAssets } from './legacy';
 
 const BACKUP_KEEP = 20;
+const BACKUP_STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
 
 export function newTableId(existing: TableMeta[]): string {
   const d = new Date();
@@ -105,6 +114,46 @@ async function updateTableInIndex(
   index.tables[idx] = patch(index.tables[idx]);
   await saveIndex(index);
   return index.tables[idx];
+}
+
+export interface BackupEntry {
+  stamp: string;
+  createdAt: string;
+  assets: number;
+}
+
+export async function listTableBackups(tableId: string): Promise<BackupEntry[]> {
+  const dir = tableBackupDir(tableId);
+  let names: string[];
+  try {
+    names = (await fs.readdir(dir)).filter((name) => name.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  const entries: BackupEntry[] = [];
+  for (const name of names) {
+    const stamp = name.slice(0, -'.json'.length);
+    if (!BACKUP_STAMP_RE.test(stamp)) continue;
+    const file = path.join(dir, name);
+    try {
+      const data = await loadAssetFile(file);
+      if (!data) continue;
+      const stat = await fs.stat(file);
+      entries.push({ stamp, createdAt: stat.mtime.toISOString(), assets: data.assets.length });
+    } catch (err) {
+      console.warn(`[fixed-assets] 跳过无法解析的备份 ${name}:`, (err as Error).message);
+    }
+  }
+  return entries.sort((a, b) => b.stamp.localeCompare(a.stamp));
+}
+
+export async function restoreTableBackup(table: TableMeta, stamp: string): Promise<TableMeta> {
+  if (!BACKUP_STAMP_RE.test(stamp)) throw notFound('备份不存在');
+  const file = path.join(tableBackupDir(table.id), `${stamp}.json`);
+  if (!(await exists(file))) throw notFound('备份不存在');
+  const data = await loadAssetFile(file);
+  if (!data) throw new ApiError(500, 'BACKUP_CORRUPT', '备份文件无法解析，无法恢复');
+  return writeAssets(table, data.assets);
 }
 
 export async function writeAssets(
@@ -215,6 +264,197 @@ export async function createAssetType(name: string): Promise<string[]> {
   );
 }
 
+export async function getTypeSummary(): Promise<AssetTypeSummary> {
+  const library = await getTypeLibrary();
+  const index = await loadIndex();
+  const tables: { assets: AssetRecord[] }[] = [];
+  for (const table of index.tables) {
+    try {
+      tables.push({ assets: await readAssets(table.id) });
+    } catch (err) {
+      console.warn(`[fixed-assets] 跳过无法解析的表格 ${table.id}:`, (err as Error).message);
+    }
+  }
+  return summarizeAssetTypes(library, tables);
+}
+
+export interface RenameTypeResult {
+  oldName: string;
+  name: string;
+  assets: number;
+  tables: number;
+  summary: AssetTypeSummary;
+}
+
+export async function renameAssetType(
+  oldName: string,
+  newName: string,
+): Promise<RenameTypeResult> {
+  const before = await getTypeSummary();
+  const canonicalOld = before.types.find((name) => typeKey(name) === typeKey(oldName));
+  if (!canonicalOld) throw new ApiError(404, 'ASSET_TYPE_NOT_FOUND', '资产类型不存在');
+  if (
+    before.types.some(
+      (name) =>
+        typeKey(name) === typeKey(newName) && typeKey(name) !== typeKey(canonicalOld),
+    )
+  ) {
+    throw new ApiError(409, 'ASSET_TYPE_DUPLICATE', '该资产类型已存在');
+  }
+
+  const index = await loadIndex();
+  let assetsChanged = 0;
+  let tablesChanged = 0;
+  for (const table of index.tables) {
+    const assets = await readAssets(table.id);
+    const { assets: next, changed } = retypeAssets(assets, canonicalOld, newName);
+    if (changed > 0) {
+      await writeAssets(table, next);
+      assetsChanged += changed;
+      tablesChanged += 1;
+    }
+  }
+
+  const file = await loadTypesFile();
+  let found = false;
+  for (const entry of file.types) {
+    if (typeKey(entry.name) === typeKey(canonicalOld)) {
+      entry.name = newName;
+      found = true;
+    }
+  }
+  const deduped: typeof file.types = [];
+  for (const entry of file.types) {
+    if (!deduped.some((item) => typeKey(item.name) === typeKey(entry.name))) {
+      deduped.push(entry);
+    }
+  }
+  if (!found) deduped.push({ name: newName, createdAt: nowIso() });
+  await saveTypesFile({ ...file, types: deduped });
+
+  return {
+    oldName: canonicalOld,
+    name: newName,
+    assets: assetsChanged,
+    tables: tablesChanged,
+    summary: await getTypeSummary(),
+  };
+}
+
+export interface DeleteTypeResult {
+  removed: string;
+  /** 替换后的类型名；空字符串表示未分类 */
+  replacement: string;
+  assets: number;
+  tables: number;
+  summary: AssetTypeSummary;
+}
+
+export async function deleteAssetType(
+  oldName: string,
+  replacement: string,
+): Promise<DeleteTypeResult> {
+  const before = await getTypeSummary();
+  const canonicalOld = before.types.find((name) => typeKey(name) === typeKey(oldName));
+  if (!canonicalOld) throw new ApiError(404, 'ASSET_TYPE_NOT_FOUND', '资产类型不存在');
+
+  const usage = before.usage[canonicalOld]?.assets ?? 0;
+  if (usage > 0 && !replacement) {
+    throw new ApiError(
+      409,
+      'ASSET_TYPE_IN_USE',
+      `该类型正被 ${usage} 条资产使用，请选择替换类型`,
+    );
+  }
+
+  let target = '';
+  if (usage > 0) {
+    if (replacement === UNCATEGORIZED) {
+      target = '';
+    } else {
+      const canonicalReplacement = before.types.find(
+        (name) =>
+          typeKey(name) === typeKey(replacement) && typeKey(name) !== typeKey(canonicalOld),
+      );
+      if (!canonicalReplacement) {
+        throw new ApiError(400, 'INVALID_REPLACEMENT', '替换类型不存在');
+      }
+      target = canonicalReplacement;
+    }
+  }
+
+  const index = await loadIndex();
+  let assetsChanged = 0;
+  let tablesChanged = 0;
+  for (const table of index.tables) {
+    const assets = await readAssets(table.id);
+    const { assets: next, changed } = retypeAssets(assets, canonicalOld, target);
+    if (changed > 0) {
+      await writeAssets(table, next);
+      assetsChanged += changed;
+      tablesChanged += 1;
+    }
+  }
+
+  const file = await loadTypesFile();
+  await saveTypesFile({
+    ...file,
+    types: file.types.filter((entry) => typeKey(entry.name) !== typeKey(canonicalOld)),
+  });
+
+  return {
+    removed: canonicalOld,
+    replacement: target,
+    assets: assetsChanged,
+    tables: tablesChanged,
+    summary: await getTypeSummary(),
+  };
+}
+
+export async function updateAssetsBatch(
+  table: TableMeta,
+  serials: number[],
+  patch: AssetPatch,
+): Promise<TableMeta> {
+  const assets = await readAssets(table.id);
+  const serialSet = new Set(serials);
+  const missing = serials.filter((serial) => !assets.some((asset) => asset.serial === serial));
+  if (missing.length > 0) {
+    throw new ApiError(404, 'ASSET_NOT_FOUND', `资产不存在：${missing.join('、')}`);
+  }
+
+  let changed = false;
+  const errors: string[] = [];
+  const next = assets.map((asset) => {
+    if (!serialSet.has(asset.serial)) return asset;
+    const validation = validatePatchedAsset(asset, patch);
+    if (!validation.ok) {
+      errors.push(`#${asset.serial}：${validation.errors[0].message}`);
+      return asset;
+    }
+    if (patchChangesAsset(asset, patch)) changed = true;
+    return validation.value;
+  });
+
+  if (errors.length > 0) {
+    throw new ApiError(400, 'BATCH_UPDATE_INVALID', `批量修改校验失败：${errors.join('；')}`);
+  }
+  if (!changed) return table;
+  return writeAssets(table, next);
+}
+
+export async function deleteAssetsBatch(
+  table: TableMeta,
+  serials: number[],
+): Promise<TableMeta> {
+  const assets = await readAssets(table.id);
+  const { assets: next, missing } = deleteAssetsBySerials(assets, serials);
+  if (missing.length > 0) {
+    throw new ApiError(404, 'ASSET_NOT_FOUND', `资产不存在：${missing.join('、')}`);
+  }
+  return writeAssets(table, next);
+}
+
 export interface CreateTableInput {
   name: string;
   year: number;
@@ -258,6 +498,45 @@ export async function createTable(input: CreateTableInput): Promise<TableMeta> {
   await saveAssetFile(
     tableFile(id),
     inherited.map((a, i) => ({ ...a, serial: i + 1 })),
+  );
+
+  index.tables.push(table);
+  await saveIndex(index);
+  return table;
+}
+
+export interface CreateTableFromAssetsInput {
+  name: string;
+  year: number;
+  assets: AssetInput[];
+}
+
+export async function createTableFromAssets(
+  input: CreateTableFromAssetsInput,
+): Promise<TableMeta> {
+  const index = await loadIndex();
+  const name = input.name.trim();
+  if (index.tables.some((table) => table.name.trim() === name)) {
+    throw new ApiError(409, 'TABLE_NAME_DUPLICATE', `已存在同名表格「${name}」`);
+  }
+  for (const asset of input.assets) {
+    if (asset.assetType) await ensureTypeInLibrary(asset.assetType);
+  }
+  const now = nowIso();
+  const table: TableMeta = {
+    id: newTableId(index.tables),
+    name,
+    year: input.year,
+    sourceTableId: null,
+    createdAt: now,
+    updatedAt: now,
+    lastOpenedAt: now,
+  };
+
+  await fs.mkdir(TABLES_DIR, { recursive: true });
+  await saveAssetFile(
+    tableFile(table.id),
+    input.assets.map((asset, i) => ({ ...asset, serial: i + 1 })),
   );
 
   index.tables.push(table);

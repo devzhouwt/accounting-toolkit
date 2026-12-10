@@ -1,23 +1,36 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { buildView, normalizeAsOf, validateAssetInput, validateTypeName } from '@kbc/core';
+import {
+  UNCATEGORIZED,
+  buildView,
+  normalizeAsOf,
+  validateAssetInput,
+  validateAssetPatch,
+  validateTypeName,
+} from '@kbc/core';
+import { parseAssetsWorkbook } from '@kbc/core/import';
 import { buildWorkbookBuffer } from '@kbc/core/workbook';
-import { badRequest, conflict, notFound } from '../../errors';
+import { ApiError, badRequest, conflict, notFound } from '../../errors';
 import type { TableMeta } from './model';
 import {
   createAssetType,
   createTable,
+  createTableFromAssets,
+  deleteAssetsBatch,
+  deleteAssetType,
   deleteTable,
   ensureTypeInLibrary,
   getTable,
   getTypeLibrary,
-  hasUncategorizedAssets,
+  getTypeSummary,
+  listTableBackups,
   listTables,
   readAssets,
+  renameAssetType,
   renameTable,
+  restoreTableBackup,
   touchTable,
   typeExists,
-  unionTypeNames,
-  usedTypesAcrossTables,
+  updateAssetsBatch,
   writeAssets,
 } from './store';
 
@@ -79,6 +92,20 @@ function assetPayload(body: Record<string, unknown>) {
   return validation.value;
 }
 
+function parseSerials(raw: unknown, emptyMessage = '请选择要修改的资产'): number[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 3000) {
+    throw badRequest('INVALID_SERIALS', emptyMessage);
+  }
+  const serials = raw.map((value) => Number(value));
+  if (
+    serials.some((value) => !Number.isInteger(value) || value <= 0) ||
+    new Set(serials).size !== serials.length
+  ) {
+    throw badRequest('INVALID_SERIALS', '资产序号不合法');
+  }
+  return serials;
+}
+
 function sanitizeFilename(name: string): string {
   const cleaned = name.replace(/[\\/:*?"<>|\r\n\t]/g, '-').trim();
   return cleaned || '固定资产折旧表';
@@ -104,6 +131,40 @@ fixedAssetsRouter.post(
         : null;
     const table = await createTable({ name, year, inheritFromTableId: inherit });
     res.status(201).json({ table });
+  }),
+);
+
+fixedAssetsRouter.post(
+  '/tables/import',
+  wrap(async (req, res) => {
+    const name = str(req.query.name).trim();
+    const year = Number(req.query.year);
+    if (!name || name.length > 50) {
+      throw badRequest('INVALID_TABLE_NAME', '表格名称须为 1–50 个字');
+    }
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      throw badRequest('INVALID_YEAR', '默认年度须为 2000–2100 的整数');
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      throw badRequest('IMPORT_FILE_REQUIRED', '请选择要导入的 .xlsx 文件');
+    }
+
+    const parsed = await parseAssetsWorkbook(req.body);
+    if (parsed.issues.length > 0) {
+      throw new ApiError(
+        400,
+        'IMPORT_INVALID',
+        `Excel 数据校验失败（${parsed.issues.length} 处问题）`,
+        { issues: parsed.issues },
+      );
+    }
+
+    const table = await createTableFromAssets({
+      name,
+      year,
+      assets: parsed.assets,
+    });
+    res.status(201).json({ table, imported: parsed.assets.length });
   }),
 );
 
@@ -138,6 +199,23 @@ fixedAssetsRouter.post(
 );
 
 fixedAssetsRouter.get(
+  '/tables/:id/backups',
+  wrap(async (req, res) => {
+    const table = await getTable(req.params.id);
+    res.json({ backups: await listTableBackups(table.id) });
+  }),
+);
+
+fixedAssetsRouter.post(
+  '/tables/:id/backups/:stamp/restore',
+  wrap(async (req, res) => {
+    const table = await getTable(req.params.id);
+    const restored = await restoreTableBackup(table, req.params.stamp);
+    res.json({ table: restored });
+  }),
+);
+
+fixedAssetsRouter.get(
   '/tables/:id',
   wrap(async (req, res) => {
     const table = await getTable(req.params.id);
@@ -168,6 +246,39 @@ fixedAssetsRouter.post(
 );
 
 fixedAssetsRouter.put(
+  '/tables/:id/assets/batch',
+  wrap(async (req, res) => {
+    const table = await getTable(req.params.id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    checkVersion(table, body);
+    const serials = parseSerials(body.serials);
+
+    const rawPatch = body.patch;
+    if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) {
+      throw badRequest('ASSET_PATCH_EMPTY', '请至少填写一个要修改的字段');
+    }
+    const validation = validateAssetPatch(rawPatch as Record<string, unknown>);
+    if (!validation.ok) {
+      throw badRequest(
+        validation.errors[0].code,
+        validation.errors.map((error) => error.message).join('；'),
+        validation.errors,
+      );
+    }
+    const patch = validation.value;
+    if (patch.assetType) {
+      if (!(await typeExists(patch.assetType))) {
+        throw badRequest('ASSET_TYPE_NOT_FOUND', '资产类型不存在');
+      }
+      await ensureTypeInLibrary(patch.assetType);
+    }
+
+    const updated = await updateAssetsBatch(table, serials, patch);
+    res.json(await buildViewFor(updated, queryStr(req, 'asOf'), queryStr(req, 'assetType')));
+  }),
+);
+
+fixedAssetsRouter.put(
   '/tables/:id/assets/:serial',
   wrap(async (req, res) => {
     const table = await getTable(req.params.id);
@@ -191,15 +302,16 @@ fixedAssetsRouter.put(
 );
 
 fixedAssetsRouter.delete(
-  '/tables/:id/assets/:serial',
+  '/tables/:id/assets/batch',
   wrap(async (req, res) => {
     const table = await getTable(req.params.id);
-    const serial = Number(req.params.serial);
-    const assets = await readAssets(table.id);
-    const next = assets.filter((item) => item.serial !== serial);
-    if (next.length === assets.length) throw notFound('资产不存在');
-
-    const updated = await writeAssets(table, next);
+    checkVersion(table, req.query as Record<string, unknown>);
+    const raw = queryStr(req, 'serials');
+    const serials = parseSerials(
+      raw ? raw.split(',').map((value) => value.trim()).filter(Boolean) : raw,
+      '请选择要删除的资产',
+    );
+    const updated = await deleteAssetsBatch(table, serials);
     res.json(await buildViewFor(updated, queryStr(req, 'asOf'), queryStr(req, 'assetType')));
   }),
 );
@@ -236,12 +348,45 @@ fixedAssetsRouter.get(
 fixedAssetsRouter.get(
   '/asset-types',
   wrap(async (_req, res) => {
-    const library = await getTypeLibrary();
-    const used = await usedTypesAcrossTables();
+    const summary = await getTypeSummary();
     res.json({
-      types: unionTypeNames(library, used),
-      hasUncategorized: await hasUncategorizedAssets(),
+      ...summary,
+      hasUncategorized: summary.uncategorized.assets > 0,
     });
+  }),
+);
+
+fixedAssetsRouter.patch(
+  '/asset-types/:name',
+  wrap(async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const validation = validateTypeName(body.name);
+    if (!validation.ok) {
+      throw badRequest(
+        validation.errors[0].code,
+        validation.errors[0].message,
+        validation.errors,
+      );
+    }
+    res.json(await renameAssetType(req.params.name, validation.value));
+  }),
+);
+
+fixedAssetsRouter.delete(
+  '/asset-types/:name',
+  wrap(async (req, res) => {
+    const replacement = queryStr(req, 'replacement');
+    if (replacement && replacement !== UNCATEGORIZED) {
+      const validation = validateTypeName(replacement);
+      if (!validation.ok) {
+        throw badRequest(
+          validation.errors[0].code,
+          validation.errors[0].message,
+          validation.errors,
+        );
+      }
+    }
+    res.json(await deleteAssetType(req.params.name, replacement ?? ''));
   }),
 );
 
