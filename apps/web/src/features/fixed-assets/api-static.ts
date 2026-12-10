@@ -264,6 +264,9 @@ export const staticApi: FixedAssetsApi = {
   createTable: async (body) => {
     const { name, year } = parseTableInput(body);
     const state = loadState();
+    if (state.tables.some((table) => table.name.trim() === name)) {
+      throw new AppError(409, 'TABLE_NAME_DUPLICATE', `已存在同名表格「${name}」`);
+    }
     const inherit = body.inheritFromTableId || null;
     let inherited: AssetInput[] = [];
     if (inherit) {
@@ -299,6 +302,9 @@ export const staticApi: FixedAssetsApi = {
     }
     const state = loadState();
     const table = findTable(state, id);
+    if (state.tables.some((item) => item.id !== id && item.name.trim() === trimmed)) {
+      throw new AppError(409, 'TABLE_NAME_DUPLICATE', `已存在同名表格「${trimmed}」`);
+    }
     table.name = trimmed;
     table.updatedAt = nowIso();
     saveState(state);

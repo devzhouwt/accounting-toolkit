@@ -26,6 +26,7 @@ import { AssetFormModal } from '../components/AssetFormModal';
 import { AssetPickerModal } from '../components/AssetPickerModal';
 import { DepreciationChart } from '../components/DepreciationChart';
 import { ReadOnlyGrid } from '../components/ReadOnlyGrid';
+import { TableCreateModal } from '../components/TableCreateModal';
 import { TableManagerModal } from '../components/TableManagerModal';
 
 export function FixedAssetsPage() {
@@ -45,6 +46,7 @@ export function FixedAssetsPage() {
   const [chartOpen, setChartOpen] = useState(false);
   const [cellEdit, setCellEdit] = useState<'asOf' | 'year' | null>(null);
 
+  const [createOpen, setCreateOpen] = useState(false);
   const [managerOpen, setManagerOpen] = useState(false);
   const [assetModalOpen, setAssetModalOpen] = useState(false);
   const [assetModalMode, setAssetModalMode] = useState<'add' | 'edit'>('add');
@@ -285,9 +287,19 @@ export function FixedAssetsPage() {
     }
   };
 
-  const handleManagerSelect = async (table: TableMeta) => {
+  const handleOpenTable = async (table: TableMeta) => {
     setManagerOpen(false);
+    setCreateOpen(false);
     await loadView(table.id, defaultAsOf(table.year), ALL_TYPES, true);
+  };
+
+  const refreshTables = async () => {
+    try {
+      const { tables: list } = await api.tables();
+      setTables(list);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   const handleManagerChanged = async () => {
@@ -324,37 +336,13 @@ export function FixedAssetsPage() {
               }))}
               onChange={handleTableChange}
             />
+            <Button icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+              新建表格
+            </Button>
             <Button icon={<SettingOutlined />} onClick={() => setManagerOpen(true)}>
               管理表格
             </Button>
             {IS_STATIC && <Tag color="green">浏览器本地存储</Tag>}
-          </Space>
-          <Space wrap>
-            <Select
-              style={{ width: 170 }}
-              value={typeFilter}
-              disabled={!view}
-              options={typeOptions}
-              onChange={handleTypeChange}
-            />
-            <Button icon={<PlusOutlined />} disabled={!view} onClick={openAdd}>
-              添加资产
-            </Button>
-            <Button disabled={!view} onClick={() => setPickerMode('edit')}>
-              修改资产
-            </Button>
-            <Button danger disabled={!view} onClick={() => setPickerMode('delete')}>
-              删除资产
-            </Button>
-            <Button
-              type="primary"
-              icon={<DownloadOutlined />}
-              disabled={!view}
-              loading={downloading}
-              onClick={() => void handleDownload()}
-            >
-              下载 Excel
-            </Button>
           </Space>
         </div>
       </Card>
@@ -440,7 +428,36 @@ export function FixedAssetsPage() {
 
           <Card size="small" className="fa-sheet-card">
             <Spin spinning={loading}>
-              <Tabs activeKey={tabKey} onChange={setTabKey} items={tabItems} />
+              <Tabs
+                activeKey={tabKey}
+                onChange={setTabKey}
+                items={tabItems}
+                tabBarExtraContent={
+                  <Space wrap>
+                    <Select
+                      style={{ width: 170 }}
+                      value={typeFilter}
+                      options={typeOptions}
+                      onChange={handleTypeChange}
+                    />
+                    <Button icon={<PlusOutlined />} onClick={openAdd}>
+                      添加资产
+                    </Button>
+                    <Button onClick={() => setPickerMode('edit')}>修改资产</Button>
+                    <Button danger onClick={() => setPickerMode('delete')}>
+                      删除资产
+                    </Button>
+                    <Button
+                      type="primary"
+                      icon={<DownloadOutlined />}
+                      loading={downloading}
+                      onClick={() => void handleDownload()}
+                    >
+                      下载 Excel
+                    </Button>
+                  </Space>
+                }
+              />
             </Spin>
           </Card>
         </>
@@ -453,7 +470,7 @@ export function FixedAssetsPage() {
               <Spin />
             ) : (
               <Empty description="还没有固定资产折旧表">
-                <Button type="primary" onClick={() => setManagerOpen(true)}>
+                <Button type="primary" onClick={() => setCreateOpen(true)}>
                   新建表格
                 </Button>
               </Empty>
@@ -480,12 +497,20 @@ export function FixedAssetsPage() {
         onConfirm={pickerMode === 'delete' ? handleDeleteAsset : handlePickForEdit}
       />
 
+      <TableCreateModal
+        open={createOpen}
+        tables={tables}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(table) => void handleOpenTable(table)}
+        onChanged={refreshTables}
+      />
+
       <TableManagerModal
         open={managerOpen}
         tables={tables}
         activeId={tableId}
         onClose={() => setManagerOpen(false)}
-        onSelect={(table) => void handleManagerSelect(table)}
+        onSelect={(table) => void handleOpenTable(table)}
         onChanged={handleManagerChanged}
       />
     </div>

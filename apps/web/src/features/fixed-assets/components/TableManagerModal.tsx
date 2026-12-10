@@ -1,20 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  App as AntApp,
-  Alert,
-  Button,
-  Divider,
-  Form,
-  Input,
-  InputNumber,
-  List,
-  Modal,
-  Popconfirm,
-  Select,
-  Space,
-  Tag,
-  Typography,
-} from 'antd';
+import { App as AntApp, Alert, Button, Input, List, Modal, Popconfirm, Space, Tag } from 'antd';
 import { DeleteOutlined, EditOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api } from '../api';
@@ -29,21 +14,12 @@ interface Props {
   onChanged: () => Promise<void>;
 }
 
-interface CreateValues {
-  name: string;
-  year: number;
-  inheritFromTableId?: string;
-}
-
 function formatTime(iso: string): string {
   return dayjs(iso).format('YYYY-MM-DD HH:mm');
 }
 
 export function TableManagerModal({ open, tables, activeId, onClose, onSelect, onChanged }: Props) {
   const { message } = AntApp.useApp();
-  const [form] = Form.useForm<CreateValues>();
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string>();
   const [renameTarget, setRenameTarget] = useState<TableMeta | null>(null);
   const [renameName, setRenameName] = useState('');
   const [renaming, setRenaming] = useState(false);
@@ -51,51 +27,8 @@ export function TableManagerModal({ open, tables, activeId, onClose, onSelect, o
 
   useEffect(() => {
     if (!open) return;
-    setError(undefined);
     setRenameTarget(null);
-    const year = dayjs().year();
-    form.setFieldsValue({
-      name: `固定资产折旧表-${year}`,
-      year,
-      inheritFromTableId: undefined,
-    });
-  }, [open, form]);
-
-  const handleYearChange = (value: number | string | null) => {
-    const year = Number(value);
-    if (!Number.isInteger(year)) return;
-    const previous = form.getFieldValue('year');
-    const name = String(form.getFieldValue('name') ?? '');
-    if (!name.trim() || name === `固定资产折旧表-${previous}`) {
-      form.setFieldValue('name', `固定资产折旧表-${year}`);
-    }
-    form.setFieldValue('year', year);
-  };
-
-  const handleCreate = async () => {
-    let values: CreateValues;
-    try {
-      values = await form.validateFields();
-    } catch {
-      return;
-    }
-    setCreating(true);
-    setError(undefined);
-    try {
-      const { table } = await api.createTable({
-        name: values.name.trim(),
-        year: values.year,
-        inheritFromTableId: values.inheritFromTableId ?? null,
-      });
-      message.success(`已创建：${table.name}`);
-      await onChanged();
-      onSelect(table);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setCreating(false);
-    }
-  };
+  }, [open]);
 
   const handleDelete = async (table: TableMeta) => {
     try {
@@ -118,6 +51,10 @@ export function TableManagerModal({ open, tables, activeId, onClose, onSelect, o
     const name = renameName.trim();
     if (!name) {
       setRenameError('请输入表格名称');
+      return;
+    }
+    if (tables.some((table) => table.id !== renameTarget.id && table.name.trim() === name)) {
+      setRenameError(`已存在同名表格「${name}」`);
       return;
     }
     setRenaming(true);
@@ -144,57 +81,7 @@ export function TableManagerModal({ open, tables, activeId, onClose, onSelect, o
         width={680}
         forceRender
       >
-        <Typography.Text strong>新建表格</Typography.Text>
-        <div style={{ marginTop: 8 }}>
-          {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
-          <Form form={form} layout="vertical" requiredMark="optional">
-            <div className="form-grid">
-              <Form.Item
-                name="name"
-                label="表格名称"
-                rules={[{ required: true, whitespace: true, message: '请输入表格名称' }]}
-              >
-                <Input maxLength={50} placeholder="固定资产折旧表-2026" />
-              </Form.Item>
-              <Form.Item
-                name="year"
-                label="默认年度"
-                rules={[{ required: true, message: '请输入默认年度' }]}
-                extra="仅作为打开表格时的默认视图年份，快照月份可切换到任意年月"
-              >
-                <InputNumber
-                  min={2000}
-                  max={2100}
-                  precision={0}
-                  style={{ width: '100%' }}
-                  onChange={handleYearChange}
-                />
-              </Form.Item>
-            </div>
-            <Form.Item name="inheritFromTableId" label="继承资产（可选）">
-              <Select
-                allowClear
-                placeholder="不继承，创建空表"
-                options={tables.map((table) => ({
-                  value: table.id,
-                  label: `${table.name}（${table.year}）`,
-                }))}
-              />
-            </Form.Item>
-            <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-              继承规则：仅复制截至今天仍未折旧完毕的资产，序号重新排列。
-            </Typography.Text>
-            <Button type="primary" loading={creating} onClick={() => void handleCreate()}>
-              创建表格
-            </Button>
-          </Form>
-        </div>
-
-        <Divider />
-
-        <Typography.Text strong>已有表格（{tables.length}）</Typography.Text>
         <List
-          style={{ marginTop: 8 }}
           dataSource={tables}
           locale={{ emptyText: '暂无表格' }}
           renderItem={(table) => (

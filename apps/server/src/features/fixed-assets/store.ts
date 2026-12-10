@@ -30,6 +30,7 @@ import {
   saveTypesFile,
   type TableMeta,
 } from './model';
+import { readLegacyAssets } from './legacy';
 
 const BACKUP_KEEP = 20;
 
@@ -56,18 +57,25 @@ export async function getTable(id: string): Promise<TableMeta> {
   return table;
 }
 
-async function requireTableFile(id: string): Promise<string> {
-  const file = tableFile(id);
-  if (!(await exists(file))) {
-    throw new ApiError(500, 'FILE_CORRUPT', '表格数据缺失，请从备份恢复');
-  }
-  return file;
-}
-
 export async function readAssets(id: string): Promise<AssetRecord[]> {
-  const file = await requireTableFile(id);
-  const data = await loadAssetFile(file);
-  if (!data) throw new ApiError(500, 'FILE_CORRUPT', `表格数据无法解析：${id}`);
+  const file = tableFile(id);
+  const hasJson = await exists(file);
+  const data = hasJson ? await loadAssetFile(file) : null;
+  if (!data) {
+    if (hasJson) throw new ApiError(500, 'FILE_CORRUPT', `表格数据无法解析：${id}`);
+    const legacy = path.join(TABLES_DIR, `${id}.xlsx`);
+    if (!(await exists(legacy))) {
+      throw new ApiError(500, 'FILE_CORRUPT', '表格数据缺失，请从备份恢复');
+    }
+    const inputs = await readLegacyAssets(legacy);
+    const migrated: AssetRecord[] = inputs.map((asset, index) => ({
+      ...asset,
+      serial: index + 1,
+    }));
+    await saveAssetFile(file, migrated);
+    console.log(`[fixed-assets] 已将旧版表格 ${id}.xlsx 迁移为 ${id}.json`);
+    return migrated;
+  }
   return data.assets.map((asset) =>
     asset.startMonth ? asset : { ...asset, startMonth: defaultStartMonth(asset.purchaseDate) },
   );
@@ -215,6 +223,10 @@ export interface CreateTableInput {
 
 export async function createTable(input: CreateTableInput): Promise<TableMeta> {
   const index = await loadIndex();
+  const name = input.name.trim();
+  if (index.tables.some((table) => table.name.trim() === name)) {
+    throw new ApiError(409, 'TABLE_NAME_DUPLICATE', `已存在同名表格「${name}」`);
+  }
   const now = nowIso();
   const id = newTableId(index.tables);
 
@@ -234,7 +246,7 @@ export async function createTable(input: CreateTableInput): Promise<TableMeta> {
 
   const table: TableMeta = {
     id,
-    name: input.name,
+    name,
     year: input.year,
     sourceTableId: input.inheritFromTableId ?? null,
     createdAt: now,
@@ -254,7 +266,16 @@ export async function createTable(input: CreateTableInput): Promise<TableMeta> {
 }
 
 export async function renameTable(id: string, name: string): Promise<TableMeta> {
-  return updateTableInIndex(id, (t) => ({ ...t, name, updatedAt: nowIso() }));
+  const index = await loadIndex();
+  const idx = index.tables.findIndex((t) => t.id === id);
+  if (idx < 0) throw notFound('表格不存在');
+  const trimmed = name.trim();
+  if (index.tables.some((t) => t.id !== id && t.name.trim() === trimmed)) {
+    throw new ApiError(409, 'TABLE_NAME_DUPLICATE', `已存在同名表格「${trimmed}」`);
+  }
+  index.tables[idx] = { ...index.tables[idx], name: trimmed, updatedAt: nowIso() };
+  await saveIndex(index);
+  return index.tables[idx];
 }
 
 export async function touchTable(id: string): Promise<TableMeta> {
