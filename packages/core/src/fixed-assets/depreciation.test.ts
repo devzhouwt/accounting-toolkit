@@ -22,7 +22,7 @@ import {
 const phone = {
   price: 4419.47,
   salvageRate: 0.05,
-  lifeYears: 3,
+  totalMonths: 36,
   purchaseDate: '2023-10-12',
   startMonth: '2023-11',
 };
@@ -30,7 +30,7 @@ const phone = {
 const fridge = {
   price: 3701.06,
   salvageRate: 0.05,
-  lifeYears: 3,
+  totalMonths: 36,
   purchaseDate: '2024-05-05',
   startMonth: '2024-06',
 };
@@ -208,7 +208,7 @@ describe('depreciation engine', () => {
     const asset = { purchaseDate: '2026-03-10', assetType: '电子设备' };
     expect(isVisible(asset, '2026-03', '全部类型')).toBe(true);
     const c = calcAsset(
-      { price: 1200, salvageRate: 0, lifeYears: 1, purchaseDate: '2026-03-10', startMonth: '2026-04' },
+      { price: 1200, salvageRate: 0, totalMonths: 12, purchaseDate: '2026-03-10', startMonth: '2026-04' },
       '2026-03',
     );
     expect(c.currentMonth).toBe(0);
@@ -239,7 +239,7 @@ describe('validation', () => {
   const base = {
     name: '打印机',
     assetType: '电子设备',
-    lifeYears: 5,
+    totalMonths: 60,
     salvageRate: 0.05,
     price: 2000,
     purchaseDate: '2026-01-02',
@@ -293,7 +293,7 @@ describe('validation', () => {
     const result = validateAssetInput({
       name: '',
       assetType: '',
-      lifeYears: 0,
+      totalMonths: 0,
       salvageRate: 1,
       price: 0,
       purchaseDate: '2026-13-01',
@@ -305,7 +305,7 @@ describe('validation', () => {
       const codes = result.errors.map((e) => e.code);
       expect(codes).toContain('INVALID_NAME');
       expect(codes).toContain('ASSET_TYPE_REQUIRED');
-      expect(codes).toContain('INVALID_LIFE_YEARS');
+      expect(codes).toContain('INVALID_TOTAL_MONTHS');
       expect(codes).toContain('INVALID_SALVAGE_RATE');
       expect(codes).toContain('INVALID_PRICE');
       expect(codes).toContain('INVALID_PURCHASE_DATE');

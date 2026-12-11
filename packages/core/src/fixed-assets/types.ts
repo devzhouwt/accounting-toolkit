@@ -4,7 +4,8 @@ export const UNCATEGORIZED = '未分类';
 export interface AssetInput {
   name: string;
   assetType: string;
-  lifeYears: number;
+  /** 总折旧月（如 3 年为 36） */
+  totalMonths: number;
   salvageRate: number;
   price: number;
   purchaseDate: string;
@@ -19,7 +20,7 @@ export interface AssetRecord extends AssetInput {
 /** 批量修改时允许出现的字段；undefined 表示保持原值 */
 export interface AssetPatch {
   assetType?: string;
-  lifeYears?: number;
+  totalMonths?: number;
   salvageRate?: number;
   price?: number;
   purchaseDate?: string;

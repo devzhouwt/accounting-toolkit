@@ -6,7 +6,7 @@ type RawPatch = Record<string, unknown>;
 
 const PATCH_KEYS = [
   'assetType',
-  'lifeYears',
+  'totalMonths',
   'salvageRate',
   'price',
   'purchaseDate',
@@ -57,12 +57,12 @@ export function validateAssetPatch(raw: RawPatch): AssetPatchValidation {
     }
   }
 
-  if ('lifeYears' in raw) {
-    const value = raw.lifeYears;
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 50) {
-      errors.push({ code: 'INVALID_LIFE_YEARS', message: '折旧年限须为 1–50 的整数' });
+  if ('totalMonths' in raw) {
+    const value = raw.totalMonths;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 600) {
+      errors.push({ code: 'INVALID_TOTAL_MONTHS', message: '总折旧月须为 1–600 的整数' });
     } else {
-      patch.lifeYears = value;
+      patch.totalMonths = value;
     }
   }
 
@@ -124,7 +124,7 @@ export function applyAssetPatch(asset: AssetRecord, patch: AssetPatch): AssetRec
   return {
     ...asset,
     ...(patch.assetType !== undefined ? { assetType: patch.assetType } : {}),
-    ...(patch.lifeYears !== undefined ? { lifeYears: patch.lifeYears } : {}),
+    ...(patch.totalMonths !== undefined ? { totalMonths: patch.totalMonths } : {}),
     ...(patch.salvageRate !== undefined ? { salvageRate: patch.salvageRate } : {}),
     ...(patch.price !== undefined ? { price: patch.price } : {}),
     ...(patch.purchaseDate !== undefined ? { purchaseDate: patch.purchaseDate } : {}),
@@ -153,7 +153,7 @@ export function validatePatchedAsset(
 export function patchChangesAsset(asset: AssetRecord, patch: AssetPatch): boolean {
   return (
     (patch.assetType !== undefined && patch.assetType !== asset.assetType) ||
-    (patch.lifeYears !== undefined && patch.lifeYears !== asset.lifeYears) ||
+    (patch.totalMonths !== undefined && patch.totalMonths !== asset.totalMonths) ||
     (patch.salvageRate !== undefined && patch.salvageRate !== asset.salvageRate) ||
     (patch.price !== undefined && patch.price !== asset.price) ||
     (patch.purchaseDate !== undefined && patch.purchaseDate !== asset.purchaseDate) ||

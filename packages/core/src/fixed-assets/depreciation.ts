@@ -4,7 +4,8 @@ import type { AssetComputed } from './types';
 export interface AssetCalculable {
   price: number;
   salvageRate: number;
-  lifeYears: number;
+  /** 总折旧月，如 3 年为 36 */
+  totalMonths: number;
   purchaseDate: string;
   /** 折旧起始月（YYYY-MM），首个计提月份。 */
   startMonth: string;
@@ -27,7 +28,7 @@ export interface BaseResult {
 export function baseCalc(input: AssetCalculable): BaseResult {
   const salvage = round2(input.price * input.salvageRate);
   const depreciable = round2(input.price - salvage);
-  const totalMonths = input.lifeYears * 12;
+  const totalMonths = input.totalMonths;
   const monthly = totalMonths > 0 ? round2(depreciable / totalMonths) : 0;
   return { salvage, depreciable, monthly };
 }
@@ -75,7 +76,7 @@ export function monthsChargedThrough(startMonth: string, asOf: string): number |
 
 export function calcAsset(input: AssetCalculable, asOf: string): AssetComputed {
   const { salvage, depreciable, monthly } = baseCalc(input);
-  const totalMonths = input.lifeYears * 12;
+  const totalMonths = input.totalMonths;
   const k = monthsChargedThrough(input.startMonth, asOf);
   if (k === null) {
     return {
@@ -109,7 +110,7 @@ export interface MonthlySchedule {
 export function monthlySchedule(input: AssetCalculable, year: number): MonthlySchedule {
   const { depreciable, monthly } = baseCalc(input);
   const start = parseYM(input.startMonth);
-  const totalMonths = input.lifeYears * 12;
+  const totalMonths = input.totalMonths;
   const amounts: number[] = [];
   const passedMonths: Array<number | null> = [];
 
@@ -125,7 +126,7 @@ export function monthlySchedule(input: AssetCalculable, year: number): MonthlySc
 export function isFullyDepreciated(input: AssetCalculable, today: string): boolean {
   const k = monthsChargedThrough(input.startMonth, today);
   if (k === null) return false;
-  return k >= input.lifeYears * 12;
+  return k >= input.totalMonths;
 }
 
 export function isPurchased(purchaseDate: string, asOf: string): boolean {

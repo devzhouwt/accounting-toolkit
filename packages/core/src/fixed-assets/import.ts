@@ -23,7 +23,7 @@ const MAX_SCAN_COLUMNS = 128;
 const COLUMN_HEADERS = {
   name: '固定资产',
   assetType: '资产类型',
-  lifeYears: '折旧年限',
+  totalMonths: '总折旧月',
   salvageRate: '残值率',
   price: '原价',
   purchaseDate: '购买日期',
@@ -35,11 +35,14 @@ type ImportField = keyof typeof COLUMN_HEADERS;
 
 const REQUIRED_FIELDS: ImportField[] = [
   'name',
-  'lifeYears',
+  'totalMonths',
   'salvageRate',
   'price',
   'purchaseDate',
 ];
+
+/** 兼容 v3.9 及更早导出的表头，按年 ×12 换算为总折旧月。 */
+const LEGACY_TOTAL_MONTHS_HEADER = '折旧年限';
 
 function cellValue(cell: ExcelJS.Cell): ExcelJS.CellValue {
   return cell.isMerged && cell.master ? cell.master.value : cell.value;
@@ -143,6 +146,7 @@ interface HeaderCandidate {
   headerRow: number;
   columns: Partial<Record<ImportField, number>>;
   matched: number;
+  totalMonthsInYears: boolean;
 }
 
 function findHeaderInSheet(sheet: ExcelJS.Worksheet): HeaderCandidate | null {
@@ -152,6 +156,7 @@ function findHeaderInSheet(sheet: ExcelJS.Worksheet): HeaderCandidate | null {
     const row = sheet.getRow(rowNumber);
     const columns: Partial<Record<ImportField, number>> = {};
     let matched = 0;
+    let totalMonthsInYears = false;
     const lastColumn = Math.min(row.cellCount || 0, MAX_SCAN_COLUMNS);
     for (let column = 1; column <= lastColumn; column += 1) {
       const text = textOf(cellValue(row.getCell(column)));
@@ -163,8 +168,18 @@ function findHeaderInSheet(sheet: ExcelJS.Worksheet): HeaderCandidate | null {
         }
       }
     }
+    if (columns.totalMonths === undefined) {
+      for (let column = 1; column <= lastColumn; column += 1) {
+        if (textOf(cellValue(row.getCell(column))) === LEGACY_TOTAL_MONTHS_HEADER) {
+          columns.totalMonths = column;
+          totalMonthsInYears = true;
+          matched += 1;
+          break;
+        }
+      }
+    }
     if (!best || matched > best.matched) {
-      best = { sheet, headerRow: rowNumber, columns, matched };
+      best = { sheet, headerRow: rowNumber, columns, matched, totalMonthsInYears };
     }
     if (matched === REQUIRED_FIELDS.length) return best;
   }
@@ -250,7 +265,11 @@ export async function parseAssetsWorkbook(
     const typeText = header.columns.assetType
       ? textOf(cellValue(row.getCell(column('assetType'))))
       : '';
-    const lifeYears = numberFrom(cellValue(row.getCell(column('lifeYears'))));
+    const rawTotalMonths = numberFrom(cellValue(row.getCell(column('totalMonths'))));
+    const totalMonths =
+      rawTotalMonths !== null && header.totalMonthsInYears
+        ? rawTotalMonths * 12
+        : rawTotalMonths;
     const salvageRate = rateFrom(cellValue(row.getCell(column('salvageRate'))));
     const price = numberFrom(cellValue(row.getCell(column('price'))));
     const purchaseDate = dateFrom(cellValue(row.getCell(column('purchaseDate'))));
@@ -269,7 +288,7 @@ export async function parseAssetsWorkbook(
       emptyRow([
         name,
         typeText,
-        lifeYears,
+        totalMonths,
         salvageRate,
         price,
         purchaseDate,
@@ -291,10 +310,10 @@ export async function parseAssetsWorkbook(
     }
 
     const fieldErrors: string[] = [];
-    if (lifeYears === null) {
-      fieldErrors.push('折旧年限须为 1–50 的整数');
-    } else if (!Number.isInteger(lifeYears) || lifeYears < 1 || lifeYears > 50) {
-      fieldErrors.push('折旧年限须为 1–50 的整数');
+    if (totalMonths === null) {
+      fieldErrors.push('总折旧月须为 1–600 的整数');
+    } else if (!Number.isInteger(totalMonths) || totalMonths < 1 || totalMonths > 600) {
+      fieldErrors.push('总折旧月须为 1–600 的整数');
     }
     if (salvageRate === null) {
       fieldErrors.push('残值率须为 0–1 的小数（如 5% 填 0.05）');
@@ -320,7 +339,7 @@ export async function parseAssetsWorkbook(
       {
         name,
         assetType,
-        lifeYears,
+        totalMonths,
         salvageRate,
         price,
         purchaseDate,

@@ -11,7 +11,7 @@ const asset: AssetRecord = {
   serial: 3,
   name: '笔记本',
   assetType: '电子设备',
-  lifeYears: 3,
+  totalMonths: 36,
   salvageRate: 0.05,
   price: 6000,
   purchaseDate: '2025-01-15',
@@ -58,7 +58,7 @@ describe('validateAssetPatch', () => {
     });
 
     const result = validateAssetPatch({
-      lifeYears: 0,
+      totalMonths: 0,
       salvageRate: 1,
       price: -1,
       purchaseDate: '2025/01/01',
@@ -67,7 +67,7 @@ describe('validateAssetPatch', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.errors.map((error) => error.code)).toEqual([
-        'INVALID_LIFE_YEARS',
+        'INVALID_TOTAL_MONTHS',
         'INVALID_SALVAGE_RATE',
         'INVALID_PRICE',
         'INVALID_PURCHASE_DATE',
@@ -77,7 +77,7 @@ describe('validateAssetPatch', () => {
   });
 
   it('未提供数值时使用 number 类型校验，避免空字符串被当作 0', () => {
-    const result = validateAssetPatch({ lifeYears: '3' });
+    const result = validateAssetPatch({ totalMonths: '36' });
     expect(result.ok).toBe(false);
   });
 });

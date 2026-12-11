@@ -13,7 +13,7 @@ async function buildWorkbook(
 const HEADERS = [
   '固定资产',
   '资产类型',
-  '折旧年限',
+  '总折旧月',
   '残值率',
   '原价',
   '购买日期',
@@ -26,8 +26,8 @@ describe('parseAssetsWorkbook', () => {
     const buffer = await buildWorkbook((workbook) => {
       const sheet = workbook.addWorksheet('Sheet1');
       sheet.addRow(HEADERS);
-      sheet.addRow(['手机', '电子设备', 3, 0.05, 5000, '2024-01-15', '2024-03', '测试']);
-      sheet.addRow(['冰箱', '', 5, '3%', 3000, new Date(Date.UTC(2024, 5, 10)), '', '']);
+      sheet.addRow(['手机', '电子设备', 36, 0.05, 5000, '2024-01-15', '2024-03', '测试']);
+      sheet.addRow(['冰箱', '', 60, '3%', 3000, new Date(Date.UTC(2024, 5, 10)), '', '']);
     });
 
     const result = await parseAssetsWorkbook(buffer);
@@ -39,7 +39,7 @@ describe('parseAssetsWorkbook', () => {
     expect(result.assets[0]).toMatchObject({
       name: '手机',
       assetType: '电子设备',
-      lifeYears: 3,
+      totalMonths: 36,
       salvageRate: 0.05,
       price: 5000,
       purchaseDate: '2024-01-15',
@@ -55,12 +55,26 @@ describe('parseAssetsWorkbook', () => {
     expect(result.assets[1].salvageRate).toBeCloseTo(0.03);
   });
 
-  it('没有资产类型列时全部归入未分类', async () => {
+  it('兼容旧版「折旧年限」表头并按 ×12 换算', async () => {
     const buffer = await buildWorkbook((workbook) => {
       const sheet = workbook.addWorksheet('Sheet1');
       sheet.addRow(['固定资产', '折旧年限', '残值率', '原价', '购买日期']);
       sheet.addRow(['手机', 3, 0.05, 5000, '2024-01-15']);
-      sheet.addRow(['冰箱', 5, 0.03, 3000, '2024-06-10']);
+      sheet.addRow(['平板', 1.5, 0.05, 3000, '2024-06-10']);
+    });
+
+    const result = await parseAssetsWorkbook(buffer);
+
+    expect(result.issues).toEqual([]);
+    expect(result.assets.map((asset) => asset.totalMonths)).toEqual([36, 18]);
+  });
+
+  it('没有资产类型列时全部归入未分类', async () => {
+    const buffer = await buildWorkbook((workbook) => {
+      const sheet = workbook.addWorksheet('Sheet1');
+      sheet.addRow(['固定资产', '总折旧月', '残值率', '原价', '购买日期']);
+      sheet.addRow(['手机', 36, 0.05, 5000, '2024-01-15']);
+      sheet.addRow(['冰箱', 60, 0.03, 3000, '2024-06-10']);
     });
 
     const result = await parseAssetsWorkbook(buffer);
@@ -76,7 +90,7 @@ describe('parseAssetsWorkbook', () => {
       const header: Record<string, string> = {
         B: '序号',
         C: '固定资产',
-        D: '折旧年限',
+        D: '总折旧月',
         E: '残值率',
         F: '原价',
         G: '残值',
@@ -96,7 +110,7 @@ describe('parseAssetsWorkbook', () => {
       }
       const put = (row: number, name: string, price: number, date: Date) => {
         sheet.getCell(`C${row}`).value = name;
-        sheet.getCell(`D${row}`).value = 3;
+        sheet.getCell(`D${row}`).value = 36;
         sheet.getCell(`E${row}`).value = 0.05;
         sheet.getCell(`F${row}`).value = price;
         sheet.getCell(`H${row}`).value = date;
@@ -130,7 +144,7 @@ describe('parseAssetsWorkbook', () => {
       sheet.addRow([
         '手机',
         '电子设备',
-        3,
+        36,
         0.05,
         5000,
         '2024-01-15',
@@ -151,7 +165,7 @@ describe('parseAssetsWorkbook', () => {
     expect(result.assets[0]).toMatchObject({
       name: '手机',
       assetType: '电子设备',
-      lifeYears: 3,
+      totalMonths: 36,
       salvageRate: 0.05,
       price: 5000,
       purchaseDate: '2024-01-15',
@@ -167,7 +181,7 @@ describe('parseAssetsWorkbook', () => {
       const mapping: Record<string, string> = {
         C: '固定资产',
         D: '资产类型',
-        E: '折旧年限',
+        E: '总折旧月',
         F: '残值率',
         G: '原价',
         I: '购买日期',
@@ -179,7 +193,7 @@ describe('parseAssetsWorkbook', () => {
       }
       sheet.getCell('C10').value = '电脑';
       sheet.getCell('D10').value = '电子设备';
-      sheet.getCell('E10').value = 4;
+      sheet.getCell('E10').value = 48;
       sheet.getCell('F10').value = 0.05;
       sheet.getCell('G10').value = 8000;
       sheet.getCell('I10').value = new Date(Date.UTC(2023, 9, 12));
@@ -198,6 +212,7 @@ describe('parseAssetsWorkbook', () => {
     expect(result.assets[0]).toMatchObject({
       name: '电脑',
       assetType: '电子设备',
+      totalMonths: 48,
       purchaseDate: '2023-10-12',
       startMonth: '2023-11',
       remark: '办公室',
@@ -207,8 +222,8 @@ describe('parseAssetsWorkbook', () => {
   it('缺少必需列时整单报错并指明列名', async () => {
     const buffer = await buildWorkbook((workbook) => {
       const sheet = workbook.addWorksheet('Sheet1');
-      sheet.addRow(['固定资产', '资产类型', '折旧年限', '残值率', '购买日期']);
-      sheet.addRow(['手机', '电子设备', 3, 0.05, '2024-01-15']);
+      sheet.addRow(['固定资产', '资产类型', '总折旧月', '残值率', '购买日期']);
+      sheet.addRow(['手机', '电子设备', 36, 0.05, '2024-01-15']);
     });
 
     const result = await parseAssetsWorkbook(buffer);
@@ -221,7 +236,7 @@ describe('parseAssetsWorkbook', () => {
     const buffer = await buildWorkbook((workbook) => {
       const sheet = workbook.addWorksheet('Sheet1');
       sheet.addRow(HEADERS);
-      sheet.addRow(['手机', '电子设备', 3, 'abc', -5, '2024-13-40', '', '']);
+      sheet.addRow(['手机', '电子设备', 36, 'abc', -5, '2024-13-40', '', '']);
     });
 
     const result = await parseAssetsWorkbook(buffer);
@@ -238,8 +253,8 @@ describe('parseAssetsWorkbook', () => {
     const buffer = await buildWorkbook((workbook) => {
       const sheet = workbook.addWorksheet('Sheet1');
       sheet.addRow(HEADERS);
-      sheet.addRow(['', '电子设备', 3, 0.05, 1000, '2024-01-15', '', '']);
-      sheet.addRow(['手机', '电子设备', 3, 0.05, 1000, '2024-01-15', '', '']);
+      sheet.addRow(['', '电子设备', 36, 0.05, 1000, '2024-01-15', '', '']);
+      sheet.addRow(['手机', '电子设备', 36, 0.05, 1000, '2024-01-15', '', '']);
     });
 
     const result = await parseAssetsWorkbook(buffer);

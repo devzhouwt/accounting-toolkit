@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import {
   SEED_ASSET_TYPES,
   UNCATEGORIZED,
-  defaultStartMonth,
+  normalizeStoredAsset,
   deleteAssetsBySerials,
   isFullyDepreciated,
   pad2,
@@ -85,9 +85,7 @@ export async function readAssets(id: string): Promise<AssetRecord[]> {
     console.log(`[fixed-assets] 已将旧版表格 ${id}.xlsx 迁移为 ${id}.json`);
     return migrated;
   }
-  return data.assets.map((asset) =>
-    asset.startMonth ? asset : { ...asset, startMonth: defaultStartMonth(asset.purchaseDate) },
-  );
+  return data.assets.map((asset) => normalizeStoredAsset(asset));
 }
 
 export async function backupTableFile(id: string): Promise<void> {
@@ -153,7 +151,7 @@ export async function restoreTableBackup(table: TableMeta, stamp: string): Promi
   if (!(await exists(file))) throw notFound('备份不存在');
   const data = await loadAssetFile(file);
   if (!data) throw new ApiError(500, 'BACKUP_CORRUPT', '备份文件无法解析，无法恢复');
-  return writeAssets(table, data.assets);
+  return writeAssets(table, data.assets.map((asset) => normalizeStoredAsset(asset)));
 }
 
 export async function writeAssets(

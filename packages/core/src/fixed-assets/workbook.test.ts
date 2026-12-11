@@ -47,6 +47,8 @@ describe('exported sheet layout', () => {
     const detail = wb.getWorksheet('折旧明细表')!;
     const monthly = wb.getWorksheet('每月折旧额')!;
 
+    expect(text(detail.getCell('E9'))).toBe('总折旧月');
+    expect(Number(text(detail.getCell('E10')))).toBe(36);
     expect(text(detail.getCell('I9'))).toBe('购买日期');
     expect(text(detail.getCell('J9'))).toBe('折旧起始月');
     expect(text(detail.getCell('K9'))).toBe('月折旧额');
@@ -93,6 +95,11 @@ describe('formula drift guards', () => {
     expect(formulaOf(detail.getCell('P10'))).toContain('YEAR(J10)');
     expect(formulaOf(detail.getCell('P10'))).toContain('MONTH(J10)');
     expect(formulaOf(detail.getCell('P10'))).toContain('$D$4');
+
+    // 月折旧额直接除以总折旧月，不能再乘 12
+    expect(formulaOf(detail.getCell('K10'))).toBe('IF(C10="","",ROUND((G10-H10)/E10,2))');
+    expect(formulaOf(detail.getCell('M10'))).not.toContain('12*E10');
+    expect(formulaOf(detail.getCell('M10'))).toContain('E10');
 
     // 本月折旧取相邻两期累计之差
     expect(formulaOf(detail.getCell('L10'))).toContain('M10');

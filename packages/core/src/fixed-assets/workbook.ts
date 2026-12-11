@@ -26,7 +26,7 @@ const COL = {
   serial: 'B',
   name: 'C',
   type: 'D',
-  lifeYears: 'E',
+  totalMonths: 'E',
   salvageRate: 'F',
   price: 'G',
   salvage: 'H',
@@ -214,7 +214,7 @@ export async function buildWorkbookBuffer(
   }
 
   const detailHeaders = [
-    '序号', '固定资产', '资产类型', '折旧年限', '残值率', '原价', '残值', '购买日期',
+    '序号', '固定资产', '资产类型', '总折旧月', '残值率', '原价', '残值', '购买日期',
     '折旧起始月', '月折旧额', '本月折旧额', '累计折旧额', '净值', '备注',
     '已计提月数', '可折旧金额', '', '月份', '月度折旧',
   ];
@@ -238,7 +238,7 @@ export async function buildWorkbookBuffer(
       ws.getCell(`${COL.serial}${r}`).value = i + 1;
       ws.getCell(`${COL.name}${r}`).value = asset.name;
       ws.getCell(`${COL.type}${r}`).value = asset.assetType || '未分类';
-      ws.getCell(`${COL.lifeYears}${r}`).value = asset.lifeYears;
+      ws.getCell(`${COL.totalMonths}${r}`).value = asset.totalMonths;
       ws.getCell(`${COL.salvageRate}${r}`).value = asset.salvageRate;
       ws.getCell(`${COL.price}${r}`).value = asset.price;
       ws.getCell(`${COL.purchaseDate}${r}`).value = ymdToUtcDate(parseYMD(asset.purchaseDate)!);
@@ -253,7 +253,7 @@ export async function buildWorkbookBuffer(
       hasAsset ? c!.salvage : 0,
     );
     ws.getCell(`${M}${r}`).value = formula(
-      `IF(C${r}="","",ROUND((G${r}-H${r})/(12*E${r}),2))`,
+      `IF(C${r}="","",ROUND((G${r}-H${r})/E${r},2))`,
       hasAsset ? c!.monthly : '',
     );
     // 已计提月数：未购买 → 空；已购买未到起始月 → 0
@@ -268,13 +268,13 @@ export async function buildWorkbookBuffer(
     );
     // 未采购资产的折旧结果留空，与网页灰色行一致
     ws.getCell(`${COL.accumulated}${r}`).value = formula(
-      `IF(OR(C${r}="",P${r}=""),"",${accumulatedExpr(`P${r}`, `12*E${r}`, `${M}${r}`, `${Q}${r}`)})`,
+      `IF(OR(C${r}="",P${r}=""),"",${accumulatedExpr(`P${r}`, `E${r}`, `${M}${r}`, `${Q}${r}`)})`,
       hasAsset ? (bought ? c!.accumulated : '') : '',
     );
     // 本月折旧 = 本期累计 − 上期累计，末期尾差与提满归零都由该差值自然得出
     ws.getCell(`${COL.currentMonth}${r}`).value = formula(
       `IF(OR(C${r}="",P${r}=""),"",ROUND(M${r}-` +
-        `${accumulatedExpr(`P${r}-1`, `12*E${r}`, `${M}${r}`, `${Q}${r}`)},2))`,
+        `${accumulatedExpr(`P${r}-1`, `E${r}`, `${M}${r}`, `${Q}${r}`)},2))`,
       hasAsset ? (bought ? c!.currentMonth : '') : '',
     );
     ws.getCell(`${COL.netValue}${r}`).value = formula(
@@ -283,7 +283,7 @@ export async function buildWorkbookBuffer(
     );
 
     const formats: Array<[string, string]> = [
-      [COL.serial, '0'], [COL.lifeYears, '0'], [COL.salvageRate, FMT_RATE],
+      [COL.serial, '0'], [COL.totalMonths, '0'], [COL.salvageRate, FMT_RATE],
       [COL.price, FMT_MONEY], [COL.salvage, FMT_MONEY], [COL.purchaseDate, FMT_DATE],
       [COL.startMonth, FMT_MONTH], [M, FMT_MONEY], [COL.currentMonth, FMT_MONEY],
       [COL.accumulated, FMT_MONEY], [COL.netValue, FMT_MONEY], [P, '0'], [Q, FMT_MONEY],
@@ -296,7 +296,7 @@ export async function buildWorkbookBuffer(
     )) {
       border(ws.getCell(`${col}${r}`));
     }
-    for (const col of [COL.serial, COL.type, COL.lifeYears, COL.salvageRate,
+    for (const col of [COL.serial, COL.type, COL.totalMonths, COL.salvageRate,
       COL.purchaseDate, COL.startMonth, P]) {
       ws.getCell(`${col}${r}`).alignment = { horizontal: 'center' };
     }
@@ -399,7 +399,7 @@ export async function buildWorkbookBuffer(
     const hasAsset = Boolean(asset);
     const detailRow = r + 3;
     const schedule = src === undefined ? null : schedules[src];
-    const totalExpr = `${SHEET_DETAIL}!$${COL.lifeYears}${detailRow}*12`;
+    const totalExpr = `${SHEET_DETAIL}!$${COL.totalMonths}${detailRow}`;
     const isPending = hasAsset && !bought;
 
     ws2.getCell(`${MCOL.serial}${r}`).value = hasAsset ? i + 1 : '';

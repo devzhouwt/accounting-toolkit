@@ -153,14 +153,14 @@ export function ImportTableModal({ open, tables, onClose, onImported, onChanged 
         description={
           <div className="import-format">
             <div>
-              <strong>必需列</strong>：固定资产、折旧年限、残值率、原价、购买日期
+              <strong>必需列</strong>：固定资产、总折旧月、残值率、原价、购买日期
             </div>
             <div>
               <strong>可选列</strong>：资产类型、折旧起始月、备注
             </div>
             <div>
               表头须在前 20 行内，列顺序不限；数据行之间的空行会自动跳过；没有资产类型列或单元格为空时，全部归入“未分类”。
-              残值率填小数（5% 填 0.05），日期如 2024-05-20。
+              残值率填小数（5% 填 0.05），日期如 2024-05-20；旧模板的「折旧年限」列仍可识别，按 ×12 换算为总折旧月。
             </div>
           </div>
         }

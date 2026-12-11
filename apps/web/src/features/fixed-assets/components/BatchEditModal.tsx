@@ -14,7 +14,7 @@ import { UNCATEGORIZED, type AssetPatch } from '@kbc/core';
 
 interface FormValues {
   assetType?: string;
-  lifeYears?: number | null;
+  totalMonths?: number | null;
   salvageRate?: number | null;
   price?: number | null;
   purchaseDate?: Dayjs | null;
@@ -65,7 +65,7 @@ export function BatchEditModal({ open, count, types, onClose, onConfirm }: Props
     if (values.assetType !== undefined) {
       patch.assetType = values.assetType === UNCATEGORIZED ? '' : values.assetType;
     }
-    if (typeof values.lifeYears === 'number') patch.lifeYears = values.lifeYears;
+    if (typeof values.totalMonths === 'number') patch.totalMonths = values.totalMonths;
     if (typeof values.salvageRate === 'number') {
       patch.salvageRate = Math.round((values.salvageRate / 100) * 1e6) / 1e6;
     }
@@ -128,15 +128,15 @@ export function BatchEditModal({ open, count, types, onClose, onConfirm }: Props
         </Form.Item>
         <div className="form-grid">
           <Form.Item
-            name="lifeYears"
-            label="折旧年限（年）"
+            name="totalMonths"
+            label="总折旧月"
             rules={[
-              { type: 'number', min: 1, max: 50, message: '折旧年限须为 1–50 的整数' },
+              { type: 'number', min: 1, max: 600, message: '总折旧月须为 1–600 的整数' },
             ]}
           >
             <InputNumber
               min={1}
-              max={50}
+              max={600}
               precision={0}
               style={{ width: '100%' }}
               placeholder="保持原值"

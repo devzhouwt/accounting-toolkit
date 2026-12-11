@@ -6,7 +6,7 @@ function asset(serial: number, name: string) {
     serial,
     name,
     assetType: '电子设备',
-    lifeYears: 3,
+    totalMonths: 36,
     salvageRate: 0.05,
     price: 1000,
     purchaseDate: '2024-01-01',

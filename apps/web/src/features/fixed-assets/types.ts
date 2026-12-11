@@ -29,7 +29,7 @@ export interface AssetView {
   serial: number;
   name: string;
   assetType: string;
-  lifeYears: number;
+  totalMonths: number;
   salvageRate: number;
   price: number;
   salvage: number;
@@ -98,7 +98,7 @@ export interface ViewResponse {
 export interface AssetPayload {
   name: string;
   assetType: string;
-  lifeYears: number;
+  totalMonths: number;
   salvageRate: number;
   price: number;
   purchaseDate: string;

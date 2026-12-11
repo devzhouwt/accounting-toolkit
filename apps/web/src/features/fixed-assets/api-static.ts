@@ -5,7 +5,7 @@ import {
   UNCATEGORIZED,
   buildView,
   normalizeAsOf,
-  defaultStartMonth,
+  normalizeStoredAsset,
   deleteAssetsBySerials,
   isFullyDepreciated,
   pad2,
@@ -132,13 +132,17 @@ function loadState(): StoredState {
   ) {
     throw new AppError(500, 'STORAGE_CORRUPT', '浏览器本地数据格式不正确');
   }
-  // 旧存档没有 startMonth，按「购买次月」补齐后落盘，避免每次加载重复扫描
+  // 旧存档可能缺 startMonth（v3.0 前）或使用 lifeYears（v3.10 前），读取时统一迁移并落盘
   let backfilled = false;
   for (const table of state.tables) {
     for (let i = 0; i < table.assets.length; i += 1) {
-      const asset = table.assets[i];
-      if (!asset.startMonth) {
-        table.assets[i] = { ...asset, startMonth: defaultStartMonth(asset.purchaseDate) };
+      const asset = table.assets[i] as AssetRecord & { lifeYears?: number };
+      if (
+        typeof asset.totalMonths !== 'number' ||
+        asset.lifeYears !== undefined ||
+        !asset.startMonth
+      ) {
+        table.assets[i] = normalizeStoredAsset(asset);
         backfilled = true;
       }
     }

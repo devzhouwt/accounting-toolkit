@@ -8,7 +8,7 @@ import type { AssetPayload, AssetView, CreateTypeResult } from '../types';
 interface FormValues {
   name: string;
   assetType?: string;
-  lifeYears: number;
+  totalMonths: number;
   salvageRate: number;
   price: number | null;
   purchaseDate: Dayjs;
@@ -65,7 +65,7 @@ export function AssetFormModal({
     form.setFieldsValue({
       name,
       assetType: asset?.assetType ? asset.assetType : undefined,
-      lifeYears: asset?.lifeYears ?? 3,
+      totalMonths: asset?.totalMonths ?? 36,
       salvageRate: asset ? Math.round(asset.salvageRate * 10000) / 100 : 5,
       price: asset?.price ?? null,
       purchaseDate: purchase,
@@ -86,7 +86,7 @@ export function AssetFormModal({
     const payload: AssetPayload = {
       name: values.name.trim(),
       assetType: values.assetType!,
-      lifeYears: values.lifeYears,
+      totalMonths: values.totalMonths,
       salvageRate: Math.round((values.salvageRate / 100) * 1e6) / 1e6,
       price: Math.round((values.price ?? 0) * 100) / 100,
       purchaseDate: values.purchaseDate.format('YYYY-MM-DD'),
@@ -201,11 +201,12 @@ export function AssetFormModal({
           </Form.Item>
           <div className="form-grid">
             <Form.Item
-              name="lifeYears"
-              label="折旧年限（年）"
-              rules={[{ required: true, message: '请输入折旧年限' }]}
+              name="totalMonths"
+              label="总折旧月"
+              tooltip="折旧总月数，如 3 年填 36；不足一年可填 6、18 等。"
+              rules={[{ required: true, message: '请输入总折旧月' }]}
             >
-              <InputNumber min={1} max={50} precision={0} style={{ width: '100%' }} />
+              <InputNumber min={1} max={600} precision={0} style={{ width: '100%' }} />
             </Form.Item>
             <Form.Item
               name="salvageRate"

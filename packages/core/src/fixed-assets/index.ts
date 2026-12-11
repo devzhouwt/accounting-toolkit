@@ -5,6 +5,7 @@ export * from './validate';
 export * from './asset-patch';
 export * from './asset-delete';
 export * from './asset-types';
+export * from './migrate';
 export * from './errors';
 export * from './sheets';
 export * from './view';

@@ -227,7 +227,7 @@ function buildDetailGrid(
   rows.push(makeRow('spacer', W, []));
 
   const headers = [
-    '序号', '固定资产', '资产类型', '折旧年限', '残值率', '原价', '残值', '购买日期',
+    '序号', '固定资产', '资产类型', '总折旧月', '残值率', '原价', '残值', '购买日期',
     '折旧起始月', '月折旧额', '本月折旧额', '累计折旧额', '净值', '备注', '', '月份', '月度折旧',
   ];
   rows.push(
@@ -258,7 +258,7 @@ function buildDetailGrid(
             muted: !asset.assetType,
           },
         },
-        { col: 3, cell: { t: String(asset.lifeYears), raw: String(asset.lifeYears), align: 'center' } },
+        { col: 3, cell: { t: String(asset.totalMonths), raw: String(asset.totalMonths), align: 'center' } },
         { col: 4, cell: { t: fmtRate(asset.salvageRate), align: 'center' } },
         { col: 5, cell: moneyCell(asset.price) },
         { col: 6, cell: moneyCell(asset.salvage) },

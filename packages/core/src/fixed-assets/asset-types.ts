@@ -6,7 +6,7 @@ export const SEED_ASSETS: AssetInput[] = [
   {
     name: '手机',
     assetType: '电子设备',
-    lifeYears: 3,
+    totalMonths: 36,
     salvageRate: 0.05,
     price: 4419.47,
     purchaseDate: '2023-10-12',
@@ -16,7 +16,7 @@ export const SEED_ASSETS: AssetInput[] = [
   {
     name: '冰箱',
     assetType: '家用电器',
-    lifeYears: 3,
+    totalMonths: 36,
     salvageRate: 0.05,
     price: 3701.06,
     purchaseDate: '2024-05-05',

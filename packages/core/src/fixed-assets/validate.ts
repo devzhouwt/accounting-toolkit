@@ -39,9 +39,9 @@ export function validateAssetInput(
     errors.push({ code: 'ASSET_TYPE_REQUIRED', message: '请选择资产类型' });
   }
 
-  const lifeYears = Number(raw.lifeYears);
-  if (!Number.isInteger(lifeYears) || lifeYears < 1 || lifeYears > 50) {
-    errors.push({ code: 'INVALID_LIFE_YEARS', message: '折旧年限须为 1–50 的整数' });
+  const totalMonths = Number(raw.totalMonths);
+  if (!Number.isInteger(totalMonths) || totalMonths < 1 || totalMonths > 600) {
+    errors.push({ code: 'INVALID_TOTAL_MONTHS', message: '总折旧月须为 1–600 的整数' });
   }
 
   const salvageRate = Number(raw.salvageRate);
@@ -83,7 +83,7 @@ export function validateAssetInput(
     value: {
       name,
       assetType,
-      lifeYears,
+      totalMonths,
       salvageRate,
       price: Math.round(price * 100) / 100,
       purchaseDate,

@@ -1,4 +1,4 @@
-import { AppError, type AssetRecord } from '@kbc/core';
+import { AppError, normalizeStoredAsset, type AssetRecord } from '@kbc/core';
 import type { BackupEntry } from './types';
 
 const DB_NAME = 'kbc:fixed-assets:backups';
@@ -104,5 +104,6 @@ export async function readBackupAssets(
   if (!BACKUP_STAMP_RE.test(stamp)) return null;
   const db = await openDb();
   const record = await readRecord(db, tableId);
-  return record?.entries.find((entry) => entry.stamp === stamp)?.assets ?? null;
+  const assets = record?.entries.find((entry) => entry.stamp === stamp)?.assets;
+  return assets ? assets.map((asset) => normalizeStoredAsset(asset)) : null;
 }

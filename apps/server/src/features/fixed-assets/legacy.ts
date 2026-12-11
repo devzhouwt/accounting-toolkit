@@ -88,7 +88,7 @@ export async function readLegacyAssets(file: string): Promise<AssetInput[]> {
     assets.push({
       name,
       assetType: cellText(row.getCell(4).value),
-      lifeYears,
+      totalMonths: Math.round(lifeYears * 12),
       salvageRate,
       price,
       purchaseDate,
